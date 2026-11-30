@@ -665,11 +665,12 @@
     stopQuizTimer(); stopQuizVoice();
     quiz.answered = true; quiz.picked = Boolean(correct); quiz.feedback = String(feedback || (correct ? 'Correct.' : 'Not quite.'));
     if (correct) quiz.score++; else quiz.wrong.push(quiz.questions[quiz.index]);
-    recordStudyAnswer(Boolean(correct)); reportAnswer(quiz.questions[quiz.index].qid, Boolean(correct));
-    markWrittenFeedback();
     const next = $('#next-q'); if (next) next.disabled = false;
+    markWrittenFeedback();
+    try { recordStudyAnswer(Boolean(correct)); } catch (error) { console.warn('Could not update study statistics', error); }
+    try { reportAnswer(quiz.questions[quiz.index].qid, Boolean(correct)); } catch (error) { console.warn('Could not report test answer', error); }
     $('#quiz-score').textContent = `Score ${quiz.score}`;
-    $('#quiz-solve-form button[type="submit"], #quiz-gap-form button[type="submit"]')?.setAttribute('disabled', '');
+    $('#quiz-submit-solve, #quiz-submit-gap')?.setAttribute('disabled', '');
     $$('#quiz-body input').forEach((input) => { input.disabled = true; });
   }
   function submitGapAnswer(q) {
@@ -699,7 +700,7 @@
     if (!answer && !imageData) { $('#solve-final-answer')?.focus(); return; }
     if (!imageData && answer && q.accept?.length && MATH.solveMatches(answer, q.accept)) { markWrittenAnswer(true, `Correct. ${q.explain || ''}`.trim()); return; }
     if (!q.examId || !sbSignedIn()) { $('#feedback').textContent = 'Sign in is required for AI marking. Your answer is still here — sign in and submit again.'; return; }
-    const submit = $('#quiz-solve-form button[type="submit"]'); if (submit) { submit.disabled = true; submit.textContent = 'Checking your work…'; }
+    const submit = $('#quiz-submit-solve'); if (submit) { submit.disabled = true; submit.textContent = 'Checking your work…'; }
     try {
       let result;
       if (imageData) {
