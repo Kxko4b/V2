@@ -560,7 +560,7 @@
 
   function stopQuizTimer() { clearInterval(qTimer); qTimer = null; }
   function startQuestionTimer() { stopQuizTimer(); qLeft = 0; updateQuizTimer(); }
-  function updateQuizTimer() { $('#quiz-timer').style.width = `${Math.max(0, qLeft / QUIZ_SECONDS * 100)}%`; }
+  function updateQuizTimer() { const bar = $('#quiz-timer'); if (bar) bar.style.width = `${Math.max(0, qLeft / QUIZ_SECONDS * 100)}%`; }
 
   function renderQuiz() {
     quizBanner();
@@ -569,13 +569,13 @@
     $('#quiz-subjects').classList.add('hidden');
     $('#quiz-session-panel').classList.remove('hidden');
     $('#quiz-mode-note').textContent = settings().quizMode === 'voice' ? 'Voice-controlled test · no countdown.' : 'Normal test · tap or type your answer · no countdown.';
-    $('#quiz-progress').textContent = quiz.index >= total ? 'Finished' : `Question ${quiz.index + 1} of ${total}`;
+    $('#quiz-progress').textContent = quiz.index >= total ? 'Finished' : `${quiz.subject} · Question ${quiz.index + 1} of ${total}`;
     $('#quiz-score').textContent = `Score ${quiz.score}`;
     $('#quiz-bar').style.width = `${total ? quiz.index / total * 100 : 0}%`;
     if (!total) { stopQuizTimer(); updateQuizTimer(); body.innerHTML = ''; renderQuizSubjects(); return; }
 
     if (quiz.index >= total) {
-      stopQuizTimer(); $('#quiz-timer').style.width = '0%';
+      stopQuizTimer(); updateQuizTimer();
       if (!quiz.statsSessionLogged) { recordStudySession(quiz.index, quiz.score); quiz.statsSessionLogged = true; }
       const pct = Math.round(quiz.score / total * 100);
       body.innerHTML = `<div class="panel done"><span class="label">Result</span><div class="score-big">${quiz.score}/${total}</div>
@@ -614,7 +614,7 @@
     const next = $('#next-q'); if (next) next.disabled = false;
   }
 
-  function normaliseAnswer(value) { return String(value || '').toLocaleLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
+  function normaliseAnswer(value) { return String(value || '').toLocaleLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
   function answerIndexFromSpeech(value, q) {
     const spoken = normaliseAnswer(value), letter = spoken.match(/^(?:option )?([abcd])(?: option)?$/);
     if (letter) return 'abcd'.indexOf(letter[1]);
