@@ -829,7 +829,7 @@
 
   // ---------- offline ----------
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=kb5-v20').catch(() => {});
   }
 
 
