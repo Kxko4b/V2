@@ -941,8 +941,10 @@
       refresh_token: data.refresh_token || prev.refresh_token,
       expires_at: Date.now() + (data.expires_in || 3600) * 1000,
       email: email || prev.email || decodeJwt(access).email || '',
+      user_id: decodeJwt(access).sub || prev.user_id || '',
       role: decodeJwt(access).app_metadata?.role || ''
     });
+    window.KB_SYNC_PHONE_PUSH?.();
   }
 
   async function signIn(email, password) {
@@ -953,6 +955,8 @@
   }
 
   function signOut() {
+    const current = sbSession();
+    if (current?.access_token) window.KxkoPhone?.unregisterDevice?.(current.access_token, SB.key);
     localStorage.removeItem(SESSION_KEY);
     liveLoaded = false;
     remote.status = 'signed-out'; remote.cards = []; remote.quiz = [];
@@ -1180,6 +1184,16 @@
     const s = sbSession();
     if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
   }
+  window.KB_SYNC_PHONE_PUSH = () => {
+    const session = sbSession();
+    if (session?.access_token && SB.key && window.KxkoPhone?.registerDevice) {
+      window.KxkoPhone.registerDevice(session.access_token, SB.key);
+    }
+  };
+  window.KB_OPEN_KXKO_ADMIN = () => {
+    document.querySelector('[data-tab="admin"]')?.click();
+    setTimeout(() => document.querySelector('[data-admin-tab="kxko"]')?.click(), 150);
+  };
   window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
 
   function renderAccount() {

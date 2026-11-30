@@ -77,8 +77,10 @@ create table if not exists public.kxko_permission_requests (
   expires_at timestamptz not null,
   decided_at timestamptz,
   consumed_at timestamptz,
+  agent_seen_at timestamptz,
   unique (owner_id, dedupe_key)
 );
+alter table public.kxko_permission_requests add column if not exists agent_seen_at timestamptz;
 
 create table if not exists public.kxko_permission_audit (
   id bigint generated always as identity primary key,
@@ -186,7 +188,8 @@ begin
     if auth.uid() is not null and auth.uid() <> new.owner_id then
       raise exception 'Permission request owner mismatch';
     end if;
-    v_actor := case when auth.uid() = new.owner_id then 'owner' else 'agent' end;
+    v_actor := case when new.status = 'expired' then 'system'
+                    when auth.uid() = new.owner_id then 'owner' else 'agent' end;
     insert into public.kxko_permission_audit(owner_id, request_id, from_status, to_status, actor)
       values (new.owner_id, new.id, old.status, new.status, v_actor);
   end if;
@@ -197,4 +200,3 @@ revoke all on function public.kxko_audit_permission_status() from public, anon, 
 drop trigger if exists kxko_audit_permission_status_trigger on public.kxko_permission_requests;
 create trigger kxko_audit_permission_status_trigger after update on public.kxko_permission_requests
   for each row execute function public.kxko_audit_permission_status();
-

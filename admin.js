@@ -112,9 +112,15 @@
     const value = body.trim();
     if (!value) return;
     const queue = messageQueue();
-    const row = { sender: 'user', message_type: messageType, body: value, reply_to: replyTo, conversation_id: conversationId || crypto.randomUUID() };
+    let ownerId = api().session()?.user_id;
+    if (!ownerId) {
+      try { ownerId = JSON.parse(atob(api().session()?.access_token?.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; } catch (_) {}
+    }
+    const row = { id: crypto.randomUUID(), client_id: crypto.randomUUID(), owner_id: ownerId || null, sender: 'user', message_type: messageType, body: value, reply_to: replyTo, conversation_id: conversationId || crypto.randomUUID() };
+    if (!row.owner_id) throw new Error('Your signed-in account could not be confirmed. Please sign in again.');
     if (!navigator.onLine) { queue.push(row); saveMessageQueue(queue); setMsg($('#kxko-message-status'), 'Saved on this phone; it will send when online.', true); return; }
-    await api().call('/rest/v1/kxko_messages', { method: 'POST', body: row, prefer: 'return=minimal' });
+    await api().call('/rest/v1/kxko_conversations?on_conflict=id', { method: 'POST', body: { id: row.conversation_id, owner_id: row.owner_id }, prefer: 'resolution=ignore-duplicates,return=minimal' });
+    await api().call('/rest/v1/kxko_messages?on_conflict=owner_id,client_id', { method: 'POST', body: row, prefer: 'resolution=ignore-duplicates,return=minimal' });
     conversationId = row.conversation_id;
     setMsg($('#kxko-message-status'), 'Sent to Kxko.', true);
     await loadKxko();
@@ -126,7 +132,11 @@
     if (!queue.length) return;
     const unsent = [];
     for (const row of queue) {
-      try { await api().call('/rest/v1/kxko_messages', { method: 'POST', body: row, prefer: 'return=minimal' }); }
+      try {
+        if (!row.id || !row.client_id || !row.owner_id) throw new Error('Offline message needs a fresh sign-in.');
+        await api().call('/rest/v1/kxko_conversations?on_conflict=id', { method: 'POST', body: { id: row.conversation_id, owner_id: row.owner_id }, prefer: 'resolution=ignore-duplicates,return=minimal' });
+        await api().call('/rest/v1/kxko_messages?on_conflict=owner_id,client_id', { method: 'POST', body: row, prefer: 'resolution=ignore-duplicates,return=minimal' });
+      }
       catch (_) { unsent.push(row); }
     }
     saveMessageQueue(unsent);
@@ -427,4 +437,3 @@
 
   window.KB_ADMIN = { refresh, isAdmin };
 })();
-

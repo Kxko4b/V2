@@ -445,4 +445,3 @@ html[data-density="compact"] .split, html[data-density="compact"] .test-row { pa
 .work-canvas { display:block; width:100%; height:auto; aspect-ratio:1200/620; border:1px solid var(--line); border-radius:14px; background:#fff; touch-action:none; cursor:crosshair; }
 .whiteboard-tools { display:flex; flex-wrap:wrap; gap:8px; }
 .whiteboard-tools .on { border-color:var(--lime); color:var(--lime); background:var(--lime-soft); }
-
