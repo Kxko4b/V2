@@ -623,22 +623,34 @@
       <button class="btn primary wide" id="next-q" ${quiz.answered ? '' : 'disabled'}>${quiz.index + 1 === total ? 'See result' : 'Next question'}</button><button class="btn small" id="leave-test" type="button">Back to subjects</button>
     </div>`;
     if (isChoice && voiceMode) { $('#quiz-listen')?.addEventListener('click', () => readQuizQuestion(q)); $('#quiz-speak-answer')?.addEventListener('click', () => listenForQuizAnswer(q)); }
-    else if (isChoice) { $('#quiz-body .opt').forEach((b) => b.addEventListener('click', () => answer(Number(b.dataset.i)))); $('#quiz-text-answer')?.addEventListener('submit', (event) => { event.preventDefault(); submitTypedAnswer($('#quiz-answer-input').value); }); }
+    else if (isChoice) {
+      $('#quiz-body .opt').forEach((b) => { b.onclick = () => answer(Number(b.dataset.i)); });
+      $('#quiz-text-answer')?.addEventListener('submit', (event) => { event.preventDefault(); submitTypedAnswer($('#quiz-answer-input')?.value || ''); });
+      $('#quiz-answer-input')?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); submitTypedAnswer(event.currentTarget.value); } });
+    }
     else if (q.kind === 'gap') $('#quiz-gap-form')?.addEventListener('submit', (event) => { event.preventDefault(); submitGapAnswer(q); });
     else if (q.kind === 'solve') { setupWorkBoard(); $('#quiz-solve-form')?.addEventListener('submit', (event) => { event.preventDefault(); submitSolveAnswer(q); }); }
-    $('#next-q').addEventListener('click', () => { if (!quiz.answered) return; quiz.index++; quiz.answered = false; quiz.picked = null; quiz.feedback = ''; quiz.listening = false; renderQuiz(); });
+    const nextButton = $('#next-q');
+    if (nextButton) nextButton.onclick = () => { if (!quiz.answered) return; quiz.index++; quiz.answered = false; quiz.picked = null; quiz.feedback = ''; quiz.listening = false; renderQuiz(); };
     $('#leave-test').addEventListener('click', () => { quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [], subject: null }; renderQuiz(); });
     if (quiz.answered) { if (isChoice) markAnswer(quiz.picked); else markWrittenFeedback(); }
   }
 
   function answer(i) {
     if (quiz.answered || !Number.isInteger(i)) return;
+    const q = quiz.questions[quiz.index];
+    if (!q || !Array.isArray(q.options) || i < 0 || i >= q.options.length) {
+      const fb = $('#feedback'); if (fb) { fb.textContent = 'I could not match that text to an option. Please choose one of the answers above.'; fb.className = 'feedback bad'; }
+      return;
+    }
     stopQuizTimer(); stopQuizVoice();
     quiz.answered = true; quiz.picked = i;
-    const q = quiz.questions[quiz.index], correct = i === q.answer;
+    const correct = i === q.answer;
     if (correct) quiz.score++; else quiz.wrong.push(q);
-    recordStudyAnswer(correct); reportAnswer(q.qid, correct); markAnswer(i);
     const next = $('#next-q'); if (next) next.disabled = false;
+    try { markAnswer(i); } catch (error) { const fb = $('#feedback'); if (fb) fb.textContent = correct ? 'Correct.' : ('Not quite. Correct answer: ' + q.options[q.answer]); }
+    try { recordStudyAnswer(correct); } catch (error) { console.warn('Could not update study statistics', error); }
+    try { reportAnswer(q.qid, correct); } catch (error) { console.warn('Could not report test answer', error); }
   }
 
   function markWrittenFeedback() {
@@ -713,8 +725,11 @@
     return matches.length === 1 ? matches[0].i : -1;
   }
   function submitTypedAnswer(value) {
-    const typed = normaliseAnswer(value); if (!typed) { $('#quiz-answer-input')?.focus(); return; }
-    const index = answerIndexFromSpeech(typed, quiz.questions[quiz.index]); answer(index >= 0 ? index : -1);
+    const typed = normaliseAnswer(value);
+    if (!typed) { $('#quiz-answer-input')?.focus(); return; }
+    const index = answerIndexFromSpeech(typed, quiz.questions[quiz.index]);
+    if (index < 0) { const fb = $('#feedback'); if (fb) { fb.textContent = 'That does not match one of the choices yet. Try the option letter or select an answer above.'; fb.className = 'feedback bad'; } return; }
+    answer(index);
   }
   function listenForQuizAnswer(q) {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition, status = $('#voice-answer-status'), button = $('#quiz-speak-answer');
