@@ -63,7 +63,7 @@
     const box = $('#kxko-notifications');
     try {
       const rows = await api().call('/rest/v1/kxko_notifications?select=id,kind,title,body,created_at,read_at&order=created_at.desc&limit=30');
-      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record ${row.read_at ? '' : 'unread'}"><strong>${esc(row.title)}</strong><span class="muted small">${esc(row.kind)} · ${fmt(row.created_at)}</span><p>${esc(row.body)}</p>${row.read_at ? '' : `<button class="btn small" data-kxko-read="${esc(row.id)}">Mark read</button>`}</article>`).join('') : '<p>No notifications.</p>';
+      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record ${row.read_at ? '' : 'unread'}"><strong>${esc(row.title)}</strong><span class="muted small">${esc(row.kind)} Â· ${fmt(row.created_at)}</span><p>${esc(row.body)}</p>${row.read_at ? '' : `<button class="btn small" data-kxko-read="${esc(row.id)}">Mark read</button>`}</article>`).join('') : '<p>No notifications.</p>';
       if (rows.some((row) => !row.read_at)) $('#kxko-notification-count')?.classList.remove('hidden');
     } catch (err) { box.textContent = `Could not load notifications: ${err.message}`; }
   }
@@ -73,7 +73,7 @@
     try {
       const rows = await api().call('/rest/v1/kxko_messages?select=id,conversation_id,sender,message_type,body,reply_to,status,created_at&order=created_at.asc&limit=300');
       conversationId = rows.length ? rows[rows.length - 1].conversation_id : null;
-      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record kxko-message ${row.sender === 'user' ? 'from-user' : 'from-kxko'}"><strong>${row.message_type === 'question' ? 'Kxko asks' : row.sender === 'user' ? 'You' : 'Kxko'}</strong><span class="muted small">${fmt(row.created_at)}${row.message_type === 'question' && row.status === 'dismissed' ? ' · dismissed' : ''}</span><p>${esc(row.body)}</p>${row.message_type === 'question' && row.status === 'pending' ? `<form class="kxko-answer-form" data-kxko-answer="${esc(row.id)}"><textarea maxlength="4000" required aria-label="Answer Kxko"></textarea><button class="btn small primary">Answer</button><button class="btn small" type="button" data-kxko-dismiss="${esc(row.id)}">Dismiss</button></form>` : ''}</article>`).join('') : '<p>No conversation yet. Messages and questions from Kxko will appear here.</p>';
+      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record kxko-message ${row.sender === 'user' ? 'from-user' : 'from-kxko'}"><strong>${row.message_type === 'question' ? 'Kxko asks' : row.sender === 'user' ? 'You' : 'Kxko'}</strong><span class="muted small">${fmt(row.created_at)}${row.message_type === 'question' && row.status === 'dismissed' ? ' Â· dismissed' : ''}</span><p>${esc(row.body)}</p>${row.message_type === 'question' && row.status === 'pending' ? `<form class="kxko-answer-form" data-kxko-answer="${esc(row.id)}"><textarea maxlength="4000" required aria-label="Answer Kxko"></textarea><button class="btn small primary">Answer</button><button class="btn small" type="button" data-kxko-dismiss="${esc(row.id)}">Dismiss</button></form>` : ''}</article>`).join('') : '<p>No conversation yet. Messages and questions from Kxko will appear here.</p>';
       await flushQueuedMessages();
     } catch (err) { box.textContent = `Could not load conversation: ${err.message}`; }
   }
@@ -82,7 +82,7 @@
     const box = $('#kxko-thoughts');
     try {
       const rows = await api().call('/rest/v1/kxko_thoughts?select=id,category,body,source_kind,created_at&order=created_at.desc&limit=100');
-      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record"><strong>${esc(row.category)}</strong><span class="muted small">${row.source_kind === 'recorded' ? 'Recorded entry' : 'Generated summary'} · ${fmt(row.created_at)}</span><p>${esc(row.body)}</p></article>`).join('') : '<p>No saved thoughts yet.</p>';
+      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record"><strong>${esc(row.category)}</strong><span class="muted small">${row.source_kind === 'recorded' ? 'Recorded entry' : 'Generated summary'} Â· ${fmt(row.created_at)}</span><p>${esc(row.body)}</p></article>`).join('') : '<p>No saved thoughts yet.</p>';
     } catch (err) { box.textContent = `Could not load thoughts: ${err.message}`; }
   }
 
@@ -92,7 +92,7 @@
       const hours = Math.max(1, Math.min(168, Number($('#kxko-activity-period').value) || 3));
       const since = new Date(Date.now() - hours * 3600000).toISOString();
       const rows = await api().call(`/rest/v1/kxko_activities?select=id,kind,summary,details,occurred_at,outcome&occurred_at=gte.${encodeURIComponent(since)}&order=occurred_at.desc&limit=300`);
-      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record"><strong>${esc(row.kind)} · ${esc(row.outcome)}</strong><span class="muted small">${fmt(row.occurred_at)}</span><p>${esc(row.summary)}</p>${row.details ? `<details><summary>Recorded details</summary><pre>${esc(JSON.stringify(row.details, null, 2))}</pre></details>` : ''}</article>`).join('') : '<p>No recorded activity in this period.</p>';
+      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record"><strong>${esc(row.kind)} Â· ${esc(row.outcome)}</strong><span class="muted small">${fmt(row.occurred_at)}</span><p>${esc(row.summary)}</p>${row.details ? `<details><summary>Recorded details</summary><pre>${esc(JSON.stringify(row.details, null, 2))}</pre></details>` : ''}</article>`).join('') : '<p>No recorded activity in this period.</p>';
     } catch (err) { box.textContent = `Could not load activity: ${err.message}`; }
   }
 
@@ -100,9 +100,9 @@
     const box = $('#kxko-permissions');
     try {
       const rows = await api().call('/rest/v1/kxko_permission_requests?select=id,summary,reason,action,status,requested_at,expires_at,decided_at&order=requested_at.desc&limit=100');
-      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record"><strong>${esc(row.summary)}</strong><span class="muted small">${esc(row.status)} · requested ${fmt(row.requested_at)} · expires ${fmt(row.expires_at)}</span><p>${esc(row.reason)}</p><details><summary>Requested action</summary><pre>${esc(JSON.stringify(row.action, null, 2))}</pre></details>${row.status === 'pending' ? `<div class="kxko-actions"><button class="btn small primary" data-kxko-permission="${esc(row.id)}" data-decision="approved">Approve once</button><button class="btn small danger" data-kxko-permission="${esc(row.id)}" data-decision="rejected">Reject</button>` : ''}</article>`).join('') : '<p>No permission requests.</p>';
+      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record"><strong>${esc(row.summary)}</strong><span class="muted small">${esc(row.status)} Â· requested ${fmt(row.requested_at)} Â· expires ${fmt(row.expires_at)}</span><p>${esc(row.reason)}</p><details><summary>Requested action</summary><pre>${esc(JSON.stringify(row.action, null, 2))}</pre></details>${row.status === 'pending' ? `<div class="kxko-actions"><button class="btn small primary" data-kxko-permission="${esc(row.id)}" data-decision="approved">Approve once</button><button class="btn small danger" data-kxko-permission="${esc(row.id)}" data-decision="rejected">Reject</button>` : ''}</article>`).join('') : '<p>No permission requests.</p>';
       const audit = await api().call('/rest/v1/kxko_permission_audit?select=id,request_id,from_status,to_status,actor,created_at&order=created_at.desc&limit=100');
-      $('#kxko-permission-audit').innerHTML = audit.length ? audit.map((row) => `<article class="kxko-record"><strong>${esc(row.from_status)} → ${esc(row.to_status)}</strong><span class="muted small">${esc(row.actor)} · ${fmt(row.created_at)}</span><p>Request ${esc(row.request_id)}</p></article>`).join('') : '<p>No permission decisions recorded.</p>';
+      $('#kxko-permission-audit').innerHTML = audit.length ? audit.map((row) => `<article class="kxko-record"><strong>${esc(row.from_status)} â†’ ${esc(row.to_status)}</strong><span class="muted small">${esc(row.actor)} Â· ${fmt(row.created_at)}</span><p>Request ${esc(row.request_id)}</p></article>`).join('') : '<p>No permission decisions recorded.</p>';
     } catch (err) { box.textContent = `Could not load permission history: ${err.message}`; }
   }
 
@@ -112,8 +112,14 @@
     const value = body.trim();
     if (!value) return;
     const queue = messageQueue();
-    const row = { sender: 'user', message_type: messageType, body: value, reply_to: replyTo, conversation_id: conversationId || crypto.randomUUID() };
+    let ownerId = api().session()?.user_id;
+    if (!ownerId) {
+      try { ownerId = JSON.parse(atob(api().session()?.access_token?.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; } catch (_) {}
+    }
+    const row = { id: crypto.randomUUID(), client_id: crypto.randomUUID(), owner_id: ownerId || null, sender: 'user', message_type: messageType, body: value, reply_to: replyTo, conversation_id: conversationId || crypto.randomUUID() };
+    if (!row.owner_id) throw new Error('Your signed-in account could not be confirmed. Please sign in again.');
     if (!navigator.onLine) { queue.push(row); saveMessageQueue(queue); setMsg($('#kxko-message-status'), 'Saved on this phone; it will send when online.', true); return; }
+    await api().call('/rest/v1/kxko_conversations?on_conflict=id', { method: 'POST', body: { id: row.conversation_id, owner_id: row.owner_id }, prefer: 'resolution=ignore-duplicates,return=minimal' });
     await api().call('/rest/v1/kxko_messages', { method: 'POST', body: row, prefer: 'return=minimal' });
     conversationId = row.conversation_id;
     setMsg($('#kxko-message-status'), 'Sent to Kxko.', true);
@@ -126,7 +132,11 @@
     if (!queue.length) return;
     const unsent = [];
     for (const row of queue) {
-      try { await api().call('/rest/v1/kxko_messages', { method: 'POST', body: row, prefer: 'return=minimal' }); }
+      try {
+        if (!row.id || !row.client_id || !row.owner_id) throw new Error('Offline message needs a fresh sign-in.');
+        await api().call('/rest/v1/kxko_conversations?on_conflict=id', { method: 'POST', body: { id: row.conversation_id, owner_id: row.owner_id }, prefer: 'resolution=ignore-duplicates,return=minimal' });
+        await api().call('/rest/v1/kxko_messages', { method: 'POST', body: row, prefer: 'return=minimal' });
+      }
       catch (_) { unsent.push(row); }
     }
     saveMessageQueue(unsent);
@@ -152,7 +162,7 @@
   // ---------- examples ----------
   async function loadExamples() {
     const box = $('#examples-list');
-    box.textContent = 'Loading…';
+    box.textContent = 'Loadingâ€¦';
     try {
       const rows = await api().call('/rest/v1/examples?select=id,title,description,image_url,created_at&order=created_at.desc');
       if (!rows.length) { box.textContent = 'No examples yet.'; return; }
@@ -182,7 +192,7 @@
     const file = $('#ex-file').files[0];
     if (!file) return setMsg(msg, 'Choose an image first.', false);
     btn.disabled = true;
-    setMsg(msg, 'Uploading…', true);
+    setMsg(msg, 'Uploadingâ€¦', true);
     try {
       await api().ensureFresh();
       const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -210,7 +220,7 @@
   // ---------- reviews ----------
   async function loadReviews() {
     const box = $('#reviews-list');
-    box.textContent = 'Loading…';
+    box.textContent = 'Loadingâ€¦';
     try {
       const rows = await api().call('/rest/v1/reviews?select=id,name,rating,message,created_at&order=created_at.desc');
       if (!rows.length) { box.textContent = 'No reviews yet.'; return; }
@@ -219,7 +229,7 @@
           <div class="admin-row">
             <div class="admin-grow">
               <strong>${esc(r.name || 'Anonymous')}</strong>
-              <span class="muted small"> · ${'★'.repeat(Number(r.rating) || 0)} · ${fmt(r.created_at)}</span>
+              <span class="muted small"> Â· ${'â˜…'.repeat(Number(r.rating) || 0)} Â· ${fmt(r.created_at)}</span>
               <div>${esc(r.message || '')}</div>
             </div>
             <button class="btn small" data-edit-toggle="${esc(r.id)}">Edit</button>
@@ -239,7 +249,7 @@
   // ---------- questions ----------
   async function loadQuestions() {
     const box = $('#questions-list');
-    box.textContent = 'Loading…';
+    box.textContent = 'Loadingâ€¦';
     try {
       const rows = await api().call('/rest/v1/questions?select=id,question,contact,status,answer,created_at&order=created_at.desc');
       if (!rows.length) { box.textContent = 'No questions yet.'; return; }
@@ -248,7 +258,7 @@
         return `
         <div class="admin-item">
           <strong>${esc(q.question)}</strong>
-          <div class="muted small">${esc(q.contact || 'no contact')} · ${fmt(q.created_at)}</div>
+          <div class="muted small">${esc(q.contact || 'no contact')} Â· ${fmt(q.created_at)}</div>
           <label class="admin-label">Answer<textarea data-answer="${esc(q.id)}">${val(q.answer)}</textarea></label>
           <div class="admin-row">
             <select data-q-status="${esc(q.id)}">${statuses.map((s) => `<option ${q.status === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
@@ -262,7 +272,7 @@
   // ---------- requests ----------
   async function loadRequests() {
     const box = $('#requests-list');
-    box.textContent = 'Loading…';
+    box.textContent = 'Loadingâ€¦';
     try {
       const rows = await api().call('/rest/v1/requests?select=id,name,email,type,size,description,status,price_offer,request_code,created_at&order=created_at.desc');
       if (!rows.length) { box.textContent = 'No requests yet.'; return; }
@@ -276,8 +286,8 @@
         return `
         <div class="admin-item">
           <strong>${esc(r.name)}</strong>
-          <span class="muted small"> · ${esc(r.request_code || '')} · ${fmt(r.created_at)}</span>
-          <div class="muted small">${esc(r.email || 'no email')} · ${esc(r.type || '')} ${esc(r.size || '')}${r.price_offer ? ` · offer ${esc(r.price_offer)}` : ''}</div>
+          <span class="muted small"> Â· ${esc(r.request_code || '')} Â· ${fmt(r.created_at)}</span>
+          <div class="muted small">${esc(r.email || 'no email')} Â· ${esc(r.type || '')} ${esc(r.size || '')}${r.price_offer ? ` Â· offer ${esc(r.price_offer)}` : ''}</div>
           <div>${esc(r.description || '')}</div>
           <div class="admin-row" style="margin-top:8px">
             <select data-req-status="${esc(r.id)}">${statuses.map((s) => `<option ${r.status === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
