@@ -149,13 +149,34 @@
     } catch (err) { box.textContent = `Could not load thoughts: ${err.message}`; }
   }
 
+  function safeKxkoRenderUrl(details) {
+    if (!details || typeof details !== 'object' || Array.isArray(details)) return null;
+    const candidate = details.blender_render_url || details.render_image_url ||
+      details.image_url || details.render?.image_url || details.render?.url;
+    if (typeof candidate !== 'string' || candidate.length > 2048) return null;
+    try {
+      const image = new URL(candidate, api().SB.url);
+      const backend = new URL(api().SB.url);
+      if (image.protocol !== 'https:' || image.origin !== backend.origin) return null;
+      if (!image.pathname.startsWith('/storage/v1/object/')) return null;
+      if (!/\.(png|jpe?g|webp)$/i.test(image.pathname)) return null;
+      return image.href;
+    } catch (_) { return null; }
+  }
+
   async function loadActivity() {
     const box = $('#kxko-activity');
     try {
       const hours = Math.max(1, Math.min(168, Number($('#kxko-activity-period').value) || 3));
       const since = new Date(Date.now() - hours * 3600000).toISOString();
       const rows = await api().call(`/rest/v1/kxko_activities?select=id,kind,summary,details,occurred_at,outcome&occurred_at=gte.${encodeURIComponent(since)}&order=occurred_at.desc&limit=300`);
-      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record"><strong>${esc(row.kind)} · ${esc(row.outcome)}</strong><span class="muted small">${fmt(row.occurred_at)}</span><p>${esc(row.summary)}</p>${row.details ? `<details><summary>Recorded details</summary><pre>${esc(JSON.stringify(row.details, null, 2))}</pre></details>` : ''}</article>`).join('') : '<p>No recorded activity in this period.</p>';
+      box.innerHTML = rows.length ? rows.map((row) => {
+        const imageUrl = safeKxkoRenderUrl(row.details);
+        const image = imageUrl
+          ? `<a class="kxko-render-link" href="${esc(imageUrl)}" target="_blank" rel="noopener noreferrer"><img class="kxko-render-image" src="${esc(imageUrl)}" alt="Blender render for ${esc(row.summary)}" loading="lazy" decoding="async"><span class="muted small">Open full-size Blender render</span></a>`
+          : '';
+        return `<article class="kxko-record"><strong>${esc(row.kind)} · ${esc(row.outcome)}</strong><span class="muted small">${fmt(row.occurred_at)}</span><p>${esc(row.summary)}</p>${image}${row.details ? `<details><summary>Recorded details</summary><pre>${esc(JSON.stringify(row.details, null, 2))}</pre></details>` : ''}</article>`;
+      }).join('') : '<p>No recorded activity in this period.</p>';
     } catch (err) { box.textContent = `Could not load activity: ${err.message}`; }
   }
 
