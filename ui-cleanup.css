@@ -1,4 +1,4 @@
-/* Kxko Brief v5 additions: sub-tabs, colour swatches, server presets, command bar, live output and motion.
+/* Kxko Brief v5 additions: sub-tabs, colour swatches, server presets, command bar, live output, motion and maths.
    Loads after styles.css. Motion respects the phone's "reduce motion" setting. */
 
 .hidden { display: none !important; }
@@ -123,6 +123,60 @@
 /* ---------- Command bar ---------- */
 .command-bar { display: flex; flex-direction: column; gap: 10px; margin: 14px 0 6px; }
 .command-bar input { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
+
+/* ---------- Maths ($x^2$, sqrt(), frac() ...) ---------- */
+.m {
+  font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", Georgia, "Times New Roman", serif;
+  font-size: 1.08em;
+  letter-spacing: .01em;
+}
+.m sup, .m sub { font-size: .72em; line-height: 0; }
+.m-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 .2em;
+  text-align: center;
+}
+.m-num { padding: 0 .25em .08em; border-bottom: 1.5px solid currentColor; line-height: 1.2; }
+.m-den { padding: .08em .25em 0; line-height: 1.2; }
+.m-root { display: inline-flex; align-items: stretch; margin: 0 .1em; }
+.m-rad { font-size: 1.15em; line-height: 1; align-self: flex-end; }
+.m-body { border-top: 1.5px solid currentColor; padding: 0 .18em 0 .08em; margin-left: -.06em; }
+.m-idx { font-size: .6em; align-self: flex-start; margin-right: -.3em; line-height: 1; }
+
+/* ---------- Quiz: fill in the gaps and solve it yourself ---------- */
+.gap-text { line-height: 2.6; }
+.gap-input {
+  display: inline-block;
+  width: 6.5em;
+  max-width: 100%;
+  margin: 0 .3em;
+  padding: 4px 8px;
+  text-align: center;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid var(--lime, #c6f432);
+  border-radius: 6px 6px 0 0;
+}
+.gap-input:focus { outline: none; background: rgba(198,244,50,.08); }
+.gap-input.right { border-color: #7be0a4; color: #7be0a4; }
+.gap-input.wrong { border-color: #f87171; color: #f87171; }
+.gap-input:disabled { opacity: 1; }
+.solution {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255,255,255,.04);
+  line-height: 1.5;
+}
+.steps { margin: 8px 0 0; padding-left: 20px; }
+.steps li { margin: 6px 0; }
+.explain { margin: 10px 0 0; color: var(--muted, inherit); font-size: 14px; line-height: 1.55; }
+.explain:empty { display: none; }
 
 /* ---------- Reduced motion: the phone setting turns animation off ---------- */
 @media (prefers-reduced-motion: reduce) {

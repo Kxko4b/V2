@@ -1,8 +1,9 @@
 /* Offline support. Network first: a fresh copy is used whenever the phone is online,
    and the cache is only the fallback. A missing file never stops the service worker from installing. */
-const CACHE = 'kb5-v14';
-const SHELL = ['./', './index.html', './styles.css', './app.js', './data/config.js', './data/content.js',
-  './admin.js', './timetable.js', './today.js', './briefing.js', './ride-detail.js', './manifest.json', './icon.svg'];
+const CACHE = 'kb5-v15';
+const SHELL = ['./', './index.html', './styles.css', './ui-cleanup.css', './app.js', './math.js', './server.js', './live.js',
+  './data/config.js', './data/content.js', './admin.js', './timetable.js', './today.js', './briefing.js', './ride-detail.js',
+  './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) =>
