@@ -600,7 +600,7 @@
     if (isChoice) {
       controls = voiceMode
         ? `<button class="btn small" id="quiz-listen" type="button">Read question aloud</button><button class="btn primary wide" id="quiz-speak-answer" type="button">Speak your answer</button><p class="muted small" id="voice-answer-status">Say A, B, C or D, or speak the answer text.</p>`
-        : `<div class="quiz-answer-options">${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${mathAnswer(o)}</span></button>`).join('')}</div><form id="quiz-text-answer" class="quiz-text-answer"><label class="field">Or type your answer<input id="quiz-answer-input" type="text" autocomplete="off" placeholder="Type an answer…" ${quiz.answered ? 'disabled' : ''}></label><button class="btn primary wide" id="quiz-submit-answer" type="button" ${quiz.answered ? 'disabled' : ''}>Submit answer</button></form>`;
+        : `<div class="quiz-answer-options">${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${mathAnswer(o)}</span></button>`).join('')}</div>`;
     } else if (q.kind === 'gap') {
       const parts = q.q.split('___');
       const sentence = parts.map((part, i) => `${mathText(part, q.subject)}${i < parts.length - 1 ? `<input class="gap-input" data-gap-answer="${i}" aria-label="Blank ${i + 1}" autocomplete="off" ${quiz.answered ? 'disabled' : ''}>` : ''}`).join('');
@@ -623,8 +623,7 @@
       <button class="btn primary wide" id="next-q">${quiz.index + 1 === total ? (quiz.answered ? 'See result' : 'Skip to result') : (quiz.answered ? 'Next question' : 'Skip question')}</button><button class="btn small" id="leave-test" type="button">Back to subjects</button>
     </div>`;
     if (isChoice && voiceMode) { $('#quiz-listen')?.addEventListener('click', () => readQuizQuestion(q)); $('#quiz-speak-answer')?.addEventListener('click', () => listenForQuizAnswer(q)); }
-    else if (isChoice) { $('#quiz-body .opt').forEach((b) => { b.onclick = () => answer(Number(b.dataset.i)); }); const submit = $('#quiz-submit-answer'); if (submit) submit.onclick = () => submitTypedAnswer($('#quiz-answer-input')?.value || '');
-      $('#quiz-answer-input')?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); submitTypedAnswer(event.currentTarget.value); } }); }
+    else if (isChoice) { $$('#quiz-body .opt').forEach((b) => { b.onclick = () => answer(Number(b.dataset.i)); }); }
     else if (q.kind === 'gap') { const submit = $('#quiz-submit-gap'); if (submit) submit.onclick = () => submitGapAnswer(q); }
     else if (q.kind === 'solve') { setupWorkBoard(); const submit = $('#quiz-submit-solve'); if (submit) submit.onclick = () => submitSolveAnswer(q); }
     $('#next-q').addEventListener('click', () => {
@@ -732,12 +731,6 @@
     const matches = q.options.map((option, i) => ({ i, text: normaliseAnswer(option) })).filter((x) => x.text && (spoken === x.text || spoken.includes(x.text) || x.text.includes(spoken)));
     return matches.length === 1 ? matches[0].i : -1;
   }
-  function submitTypedAnswer(value) {
-    const typed = normaliseAnswer(value); if (!typed) { $('#quiz-answer-input')?.focus(); return; }
-    const index = answerIndexFromSpeech(typed, quiz.questions[quiz.index]);
-    if (index < 0) { const fb = $('#feedback'); if (fb) { fb.textContent = 'That does not match one of the choices yet. Try the option letter or select an answer above.'; fb.className = 'feedback bad'; } return; }
-    answer(index);
-  }
   function listenForQuizAnswer(q) {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition, status = $('#voice-answer-status'), button = $('#quiz-speak-answer');
     if (!SpeechRecognition) { if (status) status.textContent = 'Speech recognition is not supported in this browser. Switch to Normal test in Settings.'; return; }
@@ -763,8 +756,6 @@
     const fb = $('#feedback');
     fb.textContent = i === q.answer ? `Correct. ${q.explain || ''}`.trim() : `Not quite. The correct answer is ${q.options[q.answer]}.${q.explain ? ` ${q.explain}` : ''}`;
     fb.className = `feedback ${i === q.answer ? 'good' : 'bad'}`;
-    const input = $('#quiz-answer-input'); if (input) input.disabled = true;
-    const submit = $('#quiz-text-answer button[type="submit"]'); if (submit) submit.disabled = true;
     $('#quiz-score').textContent = `Score ${quiz.score}`;
     updateQuizTimer();
   }
