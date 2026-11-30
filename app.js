@@ -1,4 +1,4 @@
-/* Kxko Brief v5 Â· plain JavaScript, no build step. Data stays in this browser. */
+/* Kxko Brief v5 · plain JavaScript, no build step. Data stays in this browser. */
 (() => {
   'use strict';
 
@@ -130,8 +130,8 @@
     return [
       { label: 'Longest ride', value: `${fmtDist(longest.distanceM)} ${unit()}`, note: new Date(longest.startMs).toLocaleDateString() },
       { label: 'Most climb', value: `+${climb.elevGainM.toFixed(0)} m`, note: new Date(climb.startMs).toLocaleDateString() },
-      { label: 'Fastest avg (5 km+)', value: fastest ? `${fmtSpeed(fastest.distanceM / fastest.durationSec)} ${speedUnit()}` : 'â€”', note: fastest ? new Date(fastest.startMs).toLocaleDateString() : 'Ride 5 km to qualify' },
-      { label: 'Best km split', value: bestSplit ? fmtTime(bestSplit.sec) : 'â€”', note: bestSplit ? `km ${bestSplit.km}` : 'Complete a full km' }
+      { label: 'Fastest avg (5 km+)', value: fastest ? `${fmtSpeed(fastest.distanceM / fastest.durationSec)} ${speedUnit()}` : '—', note: fastest ? new Date(fastest.startMs).toLocaleDateString() : 'Ride 5 km to qualify' },
+      { label: 'Best km split', value: bestSplit ? fmtTime(bestSplit.sec) : '—', note: bestSplit ? `km ${bestSplit.km}` : 'Complete a full km' }
     ];
   }
 
@@ -149,7 +149,7 @@
     $('#ring-arc').style.strokeDashoffset = String(365 * (1 - pct / 100));
     $('#ring-pct').textContent = `${pct}%`;
     const left = Math.max(0, goalM - weekM);
-    $('#hero-line').textContent = weekM === 0 ? 'Letâ€™s get rolling this week.'
+    $('#hero-line').textContent = weekM === 0 ? 'Let’s get rolling this week.'
       : pct >= 100 ? 'Goal reached. Everything from here is a bonus.'
       : `${fmtDist(left)} ${unit()} to go this week.`;
     const streak = streakDays(list);
@@ -177,7 +177,7 @@
     const last = list[0];
     $('#last-ride').innerHTML = last
       ? `<div class="head"><b style="font:700 22px var(--head)">${esc(rideTitle(last))}</b><span class="muted small">${fmtDist(last.distanceM)} ${unit()}</span></div>
-         <p class="muted small" style="margin:0">${fmtTime(last.durationSec)} Â· avg ${fmtSpeed(last.durationSec ? last.distanceM / last.durationSec : 0)} ${speedUnit()} Â· climb +${last.elevGainM.toFixed(0)} m</p>`
+         <p class="muted small" style="margin:0">${fmtTime(last.durationSec)} · avg ${fmtSpeed(last.durationSec ? last.distanceM / last.durationSec : 0)} ${speedUnit()} · climb +${last.elevGainM.toFixed(0)} m</p>`
       : 'No rides yet. Start one from the Rides tab.';
   }
 
@@ -326,7 +326,7 @@
   }
 
   // ---------- rides ----------
-  const rideTitle = (r) => r.name || `Ride Â· ${new Date(r.startMs).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`;
+  const rideTitle = (r) => r.name || `Ride · ${new Date(r.startMs).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`;
 
   function gpxFor(r) {
     const pts = r.points.map((p) => `      <trkpt lat="${p.lat}" lon="${p.lon}">${p.alt != null ? `<ele>${p.alt.toFixed(1)}</ele>` : ''}</trkpt>`).join('\n');
@@ -351,12 +351,12 @@
     box.innerHTML = list.map((r) => `
       <div class="panel ride-card" data-id="${r.id}">
         <div class="top2"><b style="font:600 16px var(--head)">${esc(rideTitle(r))}</b><span class="km">${fmtDist(r.distanceM)} ${unit()}</span></div>
-        <p class="muted small" style="margin:4px 0 0">${fmtTime(r.durationSec)} Â· avg ${fmtSpeed(r.durationSec ? r.distanceM / r.durationSec : 0)} ${speedUnit()} Â· +${r.elevGainM.toFixed(0)} m</p>
+        <p class="muted small" style="margin:4px 0 0">${fmtTime(r.durationSec)} · avg ${fmtSpeed(r.durationSec ? r.distanceM / r.durationSec : 0)} ${speedUnit()} · +${r.elevGainM.toFixed(0)} m</p>
         <div class="details">
           <canvas class="route" data-route="${r.id}" style="height:200px;margin-top:12px"></canvas>
           <div class="splits" style="margin-top:14px" data-splits="${r.id}"></div>
           <label class="field" style="margin-top:14px">Name<input data-name="${r.id}" value="${esc(r.name || '')}" placeholder="${esc(rideTitle(r))}"></label>
-          <label class="field">Notes<textarea data-notes="${r.id}" placeholder="How did it feel? Weather, bike, routeâ€¦">${esc(r.notes || '')}</textarea></label>
+          <label class="field">Notes<textarea data-notes="${r.id}" placeholder="How did it feel? Weather, bike, route…">${esc(r.notes || '')}</textarea></label>
           <div class="actions">
             <button class="btn primary" data-save="${r.id}">Save details</button>
             <button class="btn primary" data-open="${r.id}">Open map and share</button>
@@ -379,7 +379,7 @@
       saveRides(updated);
       const changedRide = updated.find((r) => String(r.id) === id);
       if (changedRide) pushRide(changedRide);
-      save.textContent = 'Saved âœ“'; setTimeout(() => { save.textContent = 'Save details'; }, 1200);
+      save.textContent = 'Saved ✓'; setTimeout(() => { save.textContent = 'Save details'; }, 1200);
       return;
     }
     const open = t.closest('[data-open]');
@@ -496,7 +496,7 @@
   }
   async function readQuizQuestion(q) {
     const button = $('#quiz-listen'); if (!button) return;
-    stopQuizVoice(); stopQuizTimer(); button.disabled = true; button.textContent = 'Preparing voiceâ€¦';
+    stopQuizVoice(); stopQuizTimer(); button.disabled = true; button.textContent = 'Preparing voice…';
     const spoken = `${q.q}. ${q.options.map((o, i) => `${'ABCD'[i] || i + 1}. ${o}`).join('. ')}`;
     const lang = /english|englisch/i.test(q.subject || '') ? 'en-GB' : 'de-DE';
     try {
@@ -505,7 +505,7 @@
       const res = await fetch(`${SB.url}/functions/v1/quiz-voice`, { method: 'POST', headers: { apikey: SB.key, Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: spoken, lang }) });
       if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.reason || data.error || `Voice server HTTP ${res.status}`); }
       const blob = await res.blob(); quizAudioUrl = URL.createObjectURL(blob); quizAudio = new Audio(quizAudioUrl);
-      button.textContent = 'Playingâ€¦';
+      button.textContent = 'Playing…';
       await quizAudio.play();
       quizAudio.onended = () => { stopQuizVoice(); button.disabled = false; button.textContent = 'Listen again'; if (!quiz.answered) startQuestionTimer(); };
     } catch (error) {
@@ -513,7 +513,7 @@
       // If the server voice is unavailable, use the device's speech engine instead of blocking the quiz.
       if ('speechSynthesis' in window) {
         const utterance = new SpeechSynthesisUtterance(spoken); utterance.lang = lang;
-        button.textContent = 'Device voiceâ€¦';
+        button.textContent = 'Device voice…';
         utterance.onend = () => { button.disabled = false; button.textContent = 'Listen again'; if (!quiz.answered) startQuestionTimer(); };
         utterance.onerror = () => { button.disabled = false; button.textContent = 'Listen'; if (!quiz.answered) startQuestionTimer(); };
         speechSynthesis.speak(utterance);
@@ -547,18 +547,18 @@
     if (!needed) return questions;
     const examId = questions.find((q) => q.examId)?.examId;
     const practice = [
-      { q: 'LÃ¶se x^2 - 5x + 6 = 0.', answer: '$x_1 = 2, x_2 = 3$', accept: ['2;3'], steps: ['$x^2 - 5x + 6 = 0$', '$(x - 2)(x - 3) = 0$', '$x_1 = 2$ oder $x_2 = 3$'], explain: 'Setze beide Faktoren gleich null.' },
-      { q: 'LÃ¶se x^2 + 2x - 8 = 0.', answer: '$x_1 = -4, x_2 = 2$', accept: ['-4;2', '2;-4'], steps: ['$x^2 + 2x - 8 = 0$', '$(x + 4)(x - 2) = 0$', '$x_1 = -4$ oder $x_2 = 2$'], explain: 'Faktorisiere und lÃ¶se beide Faktoren.' },
-      { q: 'Bestimme den Scheitelpunkt von y = x^2 - 6x + 5.', answer: '$S(3|-4)$', steps: ['$x_S = -b/(2a) = 3$', '$y_S = 3^2 - 6Â·3 + 5 = -4$', '$S(3|-4)$'], explain: 'Berechne x und y des Scheitelpunkts.' },
-      { q: 'LÃ¶se 3(x - 2) = 12.', answer: '$x = 6$', accept: ['6'], steps: ['$3(x - 2) = 12$', '$x - 2 = 4$', '$x = 6$'], explain: 'Teile durch 3 und addiere 2.' },
+      { q: 'Löse x^2 - 5x + 6 = 0.', answer: '$x_1 = 2, x_2 = 3$', accept: ['2;3'], steps: ['$x^2 - 5x + 6 = 0$', '$(x - 2)(x - 3) = 0$', '$x_1 = 2$ oder $x_2 = 3$'], explain: 'Setze beide Faktoren gleich null.' },
+      { q: 'Löse x^2 + 2x - 8 = 0.', answer: '$x_1 = -4, x_2 = 2$', accept: ['-4;2', '2;-4'], steps: ['$x^2 + 2x - 8 = 0$', '$(x + 4)(x - 2) = 0$', '$x_1 = -4$ oder $x_2 = 2$'], explain: 'Faktorisiere und löse beide Faktoren.' },
+      { q: 'Bestimme den Scheitelpunkt von y = x^2 - 6x + 5.', answer: '$S(3|-4)$', steps: ['$x_S = -b/(2a) = 3$', '$y_S = 3^2 - 6·3 + 5 = -4$', '$S(3|-4)$'], explain: 'Berechne x und y des Scheitelpunkts.' },
+      { q: 'Löse 3(x - 2) = 12.', answer: '$x = 6$', accept: ['6'], steps: ['$3(x - 2) = 12$', '$x - 2 = 4$', '$x = 6$'], explain: 'Teile durch 3 und addiere 2.' },
       { q: 'Bestimme die Nullstellen von f(x) = -x^2 + 4x + 5.', answer: '$x_1 = -1, x_2 = 5$', accept: ['-1;5', '5;-1'], steps: ['$-x^2 + 4x + 5 = 0$', '$x^2 - 4x - 5 = 0$', '$(x + 1)(x - 5) = 0$', '$x_1 = -1$ oder $x_2 = 5$'], explain: 'Multipliziere mit -1 und faktorisiere.' },
-      { q: 'LÃ¶se x^2 - 9 = 0.', answer: '$x_1 = -3, x_2 = 3$', accept: ['-3;3', '3;-3'], steps: ['$x^2 = 9$', '$x = Â±sqrt(9)$', '$x_1 = -3$ oder $x_2 = 3$'], explain: 'Beim Wurzelziehen beide Vorzeichen beachten.' },
+      { q: 'Löse x^2 - 9 = 0.', answer: '$x_1 = -3, x_2 = 3$', accept: ['-3;3', '3;-3'], steps: ['$x^2 = 9$', '$x = ±sqrt(9)$', '$x_1 = -3$ oder $x_2 = 3$'], explain: 'Beim Wurzelziehen beide Vorzeichen beachten.' },
     ];
     const result = [];
     const interval = Math.max(1, Math.ceil(questions.length / (needed + 1)));
     let added = 0;
     const addPractice = () => {
-      result.push({ ...practice[added], q: 'Whiteboard-Ãœbung: ' + practice[added].q, kind: 'solve', subject, qid: null, examId });
+      result.push({ ...practice[added], q: 'Whiteboard-Übung: ' + practice[added].q, kind: 'solve', subject, qid: null, examId });
       added++;
     };
     questions.forEach((question, index) => {
@@ -590,7 +590,7 @@
     box.innerHTML = '<div class="head"><h2>Choose a subject</h2><small class="muted">Tap to start a test</small></div>' + subjects.map((subject) => {
       const count = activeQuiz().filter((q) => (q.subject || 'Cycling') === subject).length;
       const examCount = remote.examList.filter((e) => e.subject === subject).length;
-      return `<button class="subject-test-card" type="button" data-test-subject="${esc(subject)}" style="--subj:${esc(subjectColor(subject))}"><span class="subject-test-dot"></span><span class="subject-test-copy"><b>${esc(subject)}</b><small>${count ? `${count} questions ready` : examCount ? 'Test exists Â· questions not ready yet' : 'Practice questions'}</small></span><span class="subject-test-arrow">â†’</span></button>`;
+      return `<button class="subject-test-card" type="button" data-test-subject="${esc(subject)}" style="--subj:${esc(subjectColor(subject))}"><span class="subject-test-dot"></span><span class="subject-test-copy"><b>${esc(subject)}</b><small>${count ? `${count} questions ready` : examCount ? 'Test exists · questions not ready yet' : 'Practice questions'}</small></span><span class="subject-test-arrow">→</span></button>`;
     }).join('');
     box.querySelectorAll('[data-test-subject]').forEach((button) => button.addEventListener('click', () => startQuizForSubject(button.dataset.testSubject)));
   }
@@ -605,8 +605,8 @@
     if (!total || !quiz.subject) { body.innerHTML = ''; renderQuizSubjects(); return; }
     $('#quiz-subjects').classList.add('hidden');
     $('#quiz-session-panel').classList.remove('hidden');
-    $('#quiz-mode-note').textContent = settings().quizMode === 'voice' ? 'Voice mode for multiple-choice questions. Written maths tasks use the whiteboard.' : 'Normal test Â· take your time.';
-    $('#quiz-progress').textContent = quiz.index >= total ? 'Finished' : `${quiz.subject} Â· Question ${quiz.index + 1} of ${total}`;
+    $('#quiz-mode-note').textContent = settings().quizMode === 'voice' ? 'Voice mode for multiple-choice questions. Written maths tasks use the whiteboard.' : 'Normal test · take your time.';
+    $('#quiz-progress').textContent = quiz.index >= total ? 'Finished' : `${quiz.subject} · Question ${quiz.index + 1} of ${total}`;
     $('#quiz-score').textContent = `Score ${quiz.score}`;
     $('#quiz-bar').style.width = `${total ? quiz.index / total * 100 : 0}%`;
     if (quiz.index >= total) {
@@ -721,7 +721,7 @@
     const inputs = $$('#quiz-body [data-gap-answer]'), values = inputs.map((input) => input.value.trim());
     if (values.some((value) => !value)) { inputs.find((input) => !input.value.trim())?.focus(); return; }
     const correct = values.length === q.answers.length && values.every((value, i) => MATH.gapMatches(value, q.answers[i]));
-    markWrittenAnswer(correct, correct ? `Correct. ${q.explain || ''}`.trim() : `Not quite. Expected: ${q.answers.join(' Â· ')}.${q.explain ? ` ${q.explain}` : ''}`);
+    markWrittenAnswer(correct, correct ? `Correct. ${q.explain || ''}`.trim() : `Not quite. Expected: ${q.answers.join(' · ')}.${q.explain ? ` ${q.explain}` : ''}`);
   }
   let workBoard = { canvas: null, context: null, drawing: false, hasInk: false, tool: 'pen' };
   function setupWorkBoard() {
@@ -760,12 +760,12 @@
     const imageData = workBoard.hasInk && workBoard.canvas ? workBoard.canvas.toDataURL('image/jpeg', 0.72) : '';
     if (!imageData) { $('#feedback').textContent = 'Draw your working on the whiteboard before asking for a check.'; return; }
     if (!imageData && answer && q.accept?.length && MATH.solveMatches(answer, q.accept)) { markWrittenAnswer(true, `Correct. ${q.explain || ''}`.trim()); return; }
-    if (!q.examId || !sbSignedIn()) { $('#feedback').textContent = 'Sign in is required for AI marking. Your answer is still here â€” sign in and submit again.'; return; }
-    const submit = $('#quiz-submit-solve'); if (submit) { submit.disabled = true; submit.textContent = 'Checking your workâ€¦'; }
+    if (!q.examId || !sbSignedIn()) { $('#feedback').textContent = 'Sign in is required for AI marking. Your answer is still here — sign in and submit again.'; return; }
+    const submit = $('#quiz-submit-solve'); if (submit) { submit.disabled = true; submit.textContent = 'Checking your work…'; }
     try {
       let result;
       if (imageData) {
-        const response = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { action: 'grade_image', exam_id: q.examId, question: q.q, answer, reference: [q.answer, q.steps?.length ? `Suggested steps: ${q.steps.join(' â†’ ')}` : '', q.explain].filter(Boolean).join('\n'), subject: q.subject, image_data: imageData } });
+        const response = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { action: 'grade_image', exam_id: q.examId, question: q.q, answer, reference: [q.answer, q.steps?.length ? `Suggested steps: ${q.steps.join(' → ')}` : '', q.explain].filter(Boolean).join('\n'), subject: q.subject, image_data: imageData } });
         result = response?.result;
       } else {
         const response = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { action: 'grade', exam_id: q.examId, answers: [{ id: 'current', question: q.q, answer, reference: q.answer, kind: 'written' }] } });
@@ -792,13 +792,13 @@
     if (!SpeechRecognition) { if (status) status.textContent = 'Speech recognition is not supported in this browser. Switch to Normal test in Settings.'; return; }
     stopQuizVoice(); const recognition = new SpeechRecognition();
     recognition.lang = /english|englisch/i.test(q.subject || '') ? 'en-GB' : 'de-DE'; recognition.interimResults = false; recognition.maxAlternatives = 3;
-    quiz.recognition = recognition; quiz.listening = true; button.disabled = true; button.textContent = 'Listeningâ€¦';
+    quiz.recognition = recognition; quiz.listening = true; button.disabled = true; button.textContent = 'Listening…';
     if (status) status.textContent = 'Listening. Say the option letter or the answer.';
     recognition.onresult = (event) => { const transcript = [...event.results[0]].map((result) => result.transcript).join(' '), index = answerIndexFromSpeech(transcript, q);
-      if (index >= 0) answer(index); else { quiz.listening = false; button.disabled = false; button.textContent = 'Try speaking again'; if (status) status.textContent = `I heard â€œ${transcript}â€, but couldn't match it to one option. Try saying A, B, C or D.`; }
+      if (index >= 0) answer(index); else { quiz.listening = false; button.disabled = false; button.textContent = 'Try speaking again'; if (status) status.textContent = `I heard “${transcript}”, but couldn't match it to one option. Try saying A, B, C or D.`; }
     };
     recognition.onerror = (event) => { quiz.listening = false; button.disabled = false; button.textContent = 'Try again'; if (status) status.textContent = `Voice input error: ${event.error}. You can switch to Normal test in Settings.`; };
-    recognition.onend = () => { if (!quiz.answered) { quiz.listening = false; button.disabled = false; if (button.textContent === 'Listeningâ€¦') button.textContent = 'Speak your answer'; } };
+    recognition.onend = () => { if (!quiz.answered) { quiz.listening = false; button.disabled = false; if (button.textContent === 'Listening…') button.textContent = 'Speak your answer'; } };
     recognition.start();
   }
 
@@ -1028,7 +1028,7 @@
             const others = matches.filter((m) => m !== match);
             if (others.length < 2) return;
             const options = shuffle([...shuffle(others).slice(0, 2), match]);
-            quiz.push({ qid: row.id, examId: row.exam_id, subject, q: `Which explanation fits â€œ${term}â€?`, options, answer: options.indexOf(match), explain: tidy(pair.explain) });
+            quiz.push({ qid: row.id, examId: row.exam_id, subject, q: `Which explanation fits “${term}”?`, options, answer: options.indexOf(match), explain: tidy(pair.explain) });
           });
                } else if (row.kind === 'gap') {
           const text = tidy(p.text), answers = Array.isArray(p.answers) ? p.answers.map((a) => tidy(a)).filter(Boolean) : [];
@@ -1072,7 +1072,7 @@
   function studyBanner() {
     const s = remote.status;
     if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
-    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your testsâ€¦', false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
     if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
     if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
     if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
@@ -1083,7 +1083,7 @@
   function quizBanner() {
     const s = remote.status;
     if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
-    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your testsâ€¦', false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
     if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
     if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
     if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
@@ -1112,7 +1112,7 @@
     if (!box) return;
     const note = $('#tests-note');
     if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
-    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loadingâ€¦'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
     if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
     if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
     const withItems = remote.examList.filter((e) => e.count > 0).length;
@@ -1120,12 +1120,12 @@
     const next = remote.examList.find((e) => e.date >= today);
     const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
     note.innerHTML = next
-      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> Â· ${withItems} of ${remote.examList.length} with items`
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
       : `${withItems} of ${remote.examList.length} with items`;
     box.innerHTML = remote.examList.map((e) => `
       <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
         <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
-        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">Â· round ${e.round}</span>` : ''}
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
           <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
         <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
         <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
@@ -1145,11 +1145,11 @@
       $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
       $('#exam-edit-fields').onsubmit = async (ev) => {
         ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
-        const msg = $('#exam-edit-msg'); msg.textContent = 'Savingâ€¦';
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
         const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
         try {
           await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
-          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated contentâ€¦'; await generateQuizFromTopics(exam.id, true); }
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
           msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
         } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
       };
@@ -1256,17 +1256,17 @@
   }
 
 
-  // Safety net: if a panel still says "Loadingâ€¦" after 10 seconds, say what went wrong instead of spinning forever.
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
   setTimeout(() => {
     $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
       .forEach((el) => {
         if (/^Loading/.test(el.textContent.trim())) {
-          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings â†’ Safari).';
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
         }
       });
   }, 10000);
 
-  // ---------- App preferences (Settings â†’ Look) ----------
+  // ---------- App preferences (Settings → Look) ----------
   const PREFS_KEY = 'kb5.prefs';
   const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
   const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
@@ -1370,4 +1370,3 @@
   const initial = location.hash.replace('#', '');
   go(initial || prefs().defaultTab || 'dashboard');
 })();
-
