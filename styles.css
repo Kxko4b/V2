@@ -392,3 +392,11 @@ html[data-density="compact"] .split, html[data-density="compact"] .test-row { pa
 .study-day-track { height:7px; background:var(--line); border-radius:99px; overflow:hidden; }
 .study-day-track i { display:block; height:100%; background:var(--lime); border-radius:99px; }
 .study-day b { color:var(--text); text-align:right; font-size:12px; }
+
+/* Inline test editor */
+.exam-edit { margin-top:12px; padding:14px; border:1px solid var(--line); border-radius:14px; background:var(--panel-2); }
+.exam-edit .form-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.exam-edit .full { grid-column:1/-1; }
+.exam-edit label { display:flex; flex-direction:column; gap:6px; font-size:12px; color:var(--soft); }
+.exam-edit input, .exam-edit textarea { width:100%; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); }
+.exam-edit textarea { resize:vertical; }
