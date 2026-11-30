@@ -92,7 +92,11 @@ create table if not exists public.kxko_permission_audit (
 
 alter table public.fcm_devices add column if not exists owner_id uuid references auth.users(id) on delete cascade;
 alter table public.fcm_devices add column if not exists app_id text not null default 'kxko-brief';
-alter table public.fcm_devices add constraint fcm_devices_app_id_check check (app_id = 'kxko-brief');
+do $$ begin
+  if not exists (select 1 from pg_constraint where conrelid = 'public.fcm_devices'::regclass and conname = 'fcm_devices_app_id_check') then
+    alter table public.fcm_devices add constraint fcm_devices_app_id_check check (app_id = 'kxko-brief');
+  end if;
+end $$;
 create unique index if not exists kxko_fcm_devices_owner_token on public.fcm_devices(owner_id, token) where owner_id is not null;
 
 create index if not exists kxko_messages_owner_created on public.kxko_messages(owner_id, created_at);
