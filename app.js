@@ -500,6 +500,7 @@
       await quizAudio.play();
       quizAudio.onended = () => { stopQuizVoice(); button.disabled = false; button.textContent = 'Listen again'; if (!quiz.answered) startQuestionTimer(); };
     } catch (error) {
+      stopQuizVoice();
       // If the server voice is unavailable, use the device's speech engine instead of blocking the quiz.
       if ('speechSynthesis' in window) {
         const utterance = new SpeechSynthesisUtterance(spoken); utterance.lang = lang;
