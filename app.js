@@ -659,11 +659,20 @@
     try { reportAnswer(q.qid, correct); } catch (error) { console.warn('Could not report test answer', error); }
   }
 
+  function refreshQuizNavigation() {
+    const next = $('#next-q'); if (!next) return;
+    const isLast = quiz.index + 1 === quiz.questions.length;
+    next.textContent = isLast
+      ? (quiz.answered ? 'See result' : 'Skip to result')
+      : (quiz.answered ? 'Next question' : 'Skip question');
+  }
+
   function markWrittenFeedback() {
     const fb = $('#feedback'); if (!fb) return;
     fb.innerHTML = mathText(quiz.feedback || '', quiz.subject);
     fb.className = `feedback ${quiz.picked ? 'good' : 'bad'}`;
     const next = $('#next-q'); if (next) next.disabled = false;
+    refreshQuizNavigation();
   }
   function markWrittenAnswer(correct, feedback) {
     if (quiz.answered) return;
@@ -758,6 +767,7 @@
     fb.className = `feedback ${i === q.answer ? 'good' : 'bad'}`;
     $('#quiz-score').textContent = `Score ${quiz.score}`;
     updateQuizTimer();
+    refreshQuizNavigation();
   }
 
   // ---------- settings & backup ----------
