@@ -620,14 +620,25 @@
       <div class="head"><small class="muted">${esc(q.subject || quiz.subject || '')}</small><small class="muted">Question ${quiz.index + 1} / ${total}</small></div>
       <div class="q-text">${prompt}</div>${controls}
       <p class="feedback" id="feedback"></p>
-      <button class="btn primary wide" id="next-q" ${quiz.answered ? '' : 'disabled'}>${quiz.index + 1 === total ? 'See result' : 'Next question'}</button><button class="btn small" id="leave-test" type="button">Back to subjects</button>
+      <button class="btn primary wide" id="next-q">${quiz.index + 1 === total ? (quiz.answered ? 'See result' : 'Skip to result') : (quiz.answered ? 'Next question' : 'Skip question')}</button><button class="btn small" id="leave-test" type="button">Back to subjects</button>
     </div>`;
     if (isChoice && voiceMode) { $('#quiz-listen')?.addEventListener('click', () => readQuizQuestion(q)); $('#quiz-speak-answer')?.addEventListener('click', () => listenForQuizAnswer(q)); }
     else if (isChoice) { $('#quiz-body .opt').forEach((b) => { b.onclick = () => answer(Number(b.dataset.i)); }); const submit = $('#quiz-submit-answer'); if (submit) submit.onclick = () => submitTypedAnswer($('#quiz-answer-input')?.value || '');
       $('#quiz-answer-input')?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); submitTypedAnswer(event.currentTarget.value); } }); }
     else if (q.kind === 'gap') { const submit = $('#quiz-submit-gap'); if (submit) submit.onclick = () => submitGapAnswer(q); }
     else if (q.kind === 'solve') { setupWorkBoard(); const submit = $('#quiz-submit-solve'); if (submit) submit.onclick = () => submitSolveAnswer(q); }
-    $('#next-q').addEventListener('click', () => { if (!quiz.answered) return; quiz.index++; quiz.answered = false; quiz.picked = null; quiz.feedback = ''; quiz.listening = false; renderQuiz(); });
+    $('#next-q').addEventListener('click', () => {
+      if (!quiz.answered) {
+        const skipped = quiz.questions[quiz.index];
+        if (skipped) {
+          quiz.wrong.push(skipped);
+          try { recordStudyAnswer(false); } catch (error) { console.warn('Could not update study statistics', error); }
+          try { reportAnswer(skipped.qid, false); } catch (error) { console.warn('Could not report skipped question', error); }
+        }
+        stopQuizTimer(); stopQuizVoice();
+      }
+      quiz.index++; quiz.answered = false; quiz.picked = null; quiz.feedback = ''; quiz.listening = false; renderQuiz();
+    });
     $('#leave-test').addEventListener('click', () => { quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [], subject: null }; renderQuiz(); });
     if (quiz.answered) { if (isChoice) markAnswer(quiz.picked); else markWrittenFeedback(); }
   }
