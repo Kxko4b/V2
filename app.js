@@ -660,17 +660,47 @@
     renderSettings(); renderStudy(); renderQuiz();
   }
 
+  async function generateQuizFromTopics(examId) {
+    // The existing Edge Function generates question rows asynchronously from saved exam topics.
+    const started = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { exam_id: examId } });
+    if (!started?.success) throw new Error(started?.error || 'AI quiz generation could not start.');
+    const deadline = Date.now() + 120000;
+    while (Date.now() < deadline) {
+      const choices = await sbCall(`/rest/v1/exam_questions?select=id&exam_id=eq.${examId}&kind=eq.choice`);
+      if (choices.length >= 3) return;
+      const stateRows = await sbCall(`/rest/v1/exams?select=quiz_state,quiz_message&id=eq.${examId}`);
+      const state = stateRows[0] || {};
+      if (state.quiz_state === 'error') throw new Error(state.quiz_message || 'AI quiz generation failed.');
+      if (state.quiz_state === 'done') throw new Error('AI finished but produced no multiple-choice questions. Edit the test content and retry.');
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    throw new Error('AI is still generating questions. Reload the quiz in a moment.');
+  }
+
   async function loadLive(force = false) {
     if (!SB.url || !SB.key) { remote.status = 'not-configured'; return; }
-    if (!sbSignedIn()) { remote.status = 'signed-out'; remote.cards = []; remote.quiz = []; return; }
+    if (!sbSignedIn()) { remote.status = 'signed-out'; remote.cards = []; remote.quiz = []; remote.examList = []; return; }
     if (liveLoaded && !force) return;
     remote.status = 'loading';
     try {
-      const today = dayKey(Date.now());
-      const exams = await sbCall(`/rest/v1/exams?select=id,subject,exam_date,topics,round&exam_date=gte.${today}&order=exam_date.asc`);
+      // Keep past exams available for revision instead of silently dropping them after exam day.
+      let exams = await sbCall('/rest/v1/exams?select=id,subject,exam_date,topics,round,quiz_state,quiz_message&order=exam_date.asc');
+      // Generate quiz-ready rows from saved topic content. Maths needs choice rows because the quiz
+      // UI cannot use the solve/gap formats. Retry generation when it has fewer than three choices.
+      for (const exam of exams) {
+        const topics = tidy(exam.topics);
+        if (!topics) continue;
+        const existing = await sbCall(`/rest/v1/exam_questions?select=id,kind&exam_id=eq.${exam.id}`);
+        const usable = existing.filter((r) => ['choice', 'cover', 'match'].includes(r.kind)).length;
+        const choices = existing.filter((r) => r.kind === 'choice').length;
+        const isMath = /math|mathe/i.test(tidy(exam.subject));
+        if (usable === 0 || (isMath && choices < 3)) await generateQuizFromTopics(exam.id);
+      }
+      // Reload after asynchronous generation has completed.
+      exams = await sbCall('/rest/v1/exams?select=id,subject,exam_date,topics,round&order=exam_date.asc');
       remote.exams = exams.length;
       const subjectOf = Object.fromEntries(exams.map((e) => [e.id, tidy(e.subject) || 'Test']));
-      const rows = exams.length ? await sbCall(`/rest/v1/exam_questions?select=id,exam_id,kind,payload&exam_id=in.(${exams.map((e) => e.id).join(',')})`) : [];
+      const rows = exams.length ? await sbCall(`/rest/v1/exam_questions?select=id,exam_id,kind,payload,right_count,wrong_count&exam_id=in.(${exams.map((e) => e.id).join(',')})`) : [];
 
       const cards = [], quiz = [];
       for (const row of rows) {
@@ -700,7 +730,7 @@
       }
       remote.examList = exams.map((e) => ({
         subject: tidy(e.subject) || 'Test', date: e.exam_date, round: e.round, topics: tidy(e.topics),
-        count: rows.filter((r) => r.exam_id === e.id && r.kind).length
+        count: rows.filter((r) => r.exam_id === e.id && ['choice', 'cover', 'match'].includes(r.kind)).length
       }));
       remote.cards = cards; remote.quiz = quiz;
       remote.status = exams.length ? (quiz.length || cards.length ? 'live' : 'no-questions') : 'no-exams';
