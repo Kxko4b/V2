@@ -64,6 +64,7 @@
       <div class="panel">
         <div class="head"><h2>Upcoming tests</h2><small class="muted" id="tests-note"></small></div>
         <div id="upcoming-tests" class="muted small">Loading…</div>
+        <div id="exam-edit-form" class="exam-edit hidden"></div>
       </div>
 
       <div class="panel" id="last-card">
@@ -87,6 +88,19 @@
 
       <div class="subview" data-sub-view="cards">
         <div class="banner" id="study-banner"></div>
+        <div class="panel study-stats-panel">
+          <div class="head"><h2>Study progress</h2><small id="study-accuracy" class="muted">0% accuracy</small></div>
+          <div class="stats-grid">
+            <div class="stat"><strong id="study-streak">0</strong><small>day streak</small></div>
+            <div class="stat"><strong id="study-today">0</strong><small>answers today</small></div>
+            <div class="stat"><strong id="study-total">0</strong><small>total answers</small></div>
+          </div>
+          <div class="head"><span class="muted small">Daily goal</span><strong id="study-goal-label">0 / 10</strong></div>
+          <div class="meter"><div id="study-goal-bar" class="meter-fill"></div></div>
+          <div class="filters" id="study-goal-buttons"></div>
+          <div class="head"><h3>Last 7 days</h3></div>
+          <div id="study-week" class="study-week"></div>
+        </div>
         <div class="panel">
           <div class="head"><h2 id="study-progress-label"></h2><small class="muted" id="study-topic"></small></div>
           <div class="meter"><div id="study-bar" class="meter-fill"></div></div>
@@ -120,7 +134,7 @@
           <div class="head"><h2 id="quiz-progress"></h2><small class="muted" id="quiz-score"></small></div>
           <div class="meter"><div id="quiz-bar" class="meter-fill"></div></div>
           <div class="meter timer-bar"><div id="quiz-timer" class="meter-fill"></div></div>
-          <small class="muted">Multiple choice 15 s, gaps 40 s. Solve-it-yourself tasks have no timer. Running out counts as a miss.</small>
+          <small class="muted"> 30s per question. Running out counts as a miss.</small>
         </div>
         <div id="quiz-body"></div>
       </div>
@@ -352,6 +366,5 @@
   <script src="timetable.js"></script>
   <script src="briefing.js"></script>
   <script src="today.js"></script>
-  <script src="ride-detail.js"></script>
 </body>
 </html>

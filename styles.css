@@ -381,3 +381,22 @@ html[data-density="compact"] .split, html[data-density="compact"] .test-row { pa
 .rd-legend .lg { width: 90px; height: 6px; border-radius: 99px; background: linear-gradient(90deg, hsl(130 85% 50%), hsl(65 85% 50%), hsl(0 85% 50%)); display: inline-block; }
 .rd-share .row { margin-top: 10px; }
 @media (max-width: 480px) { .rd-grid { grid-template-columns: repeat(2, 1fr); } .rd-hero b { font-size: 60px; } }
+
+/* StudyHub progress migrated from the native app */
+.study-stats-panel .stats-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:12px 0; }
+.study-stats-panel .stat { display:flex; flex-direction:column; gap:2px; padding:12px; border:1px solid var(--line); border-radius:14px; background:var(--panel-2); }
+.study-stats-panel .stat strong { font:700 24px/1.2 var(--head); }
+.study-stats-panel .stat small { color:var(--soft); font-size:11px; }
+.study-week { display:flex; flex-direction:column; gap:7px; }
+.study-day { display:grid; grid-template-columns:40px 1fr 24px; align-items:center; gap:8px; font-size:12px; color:var(--soft); }
+.study-day-track { height:7px; background:var(--line); border-radius:99px; overflow:hidden; }
+.study-day-track i { display:block; height:100%; background:var(--lime); border-radius:99px; }
+.study-day b { color:var(--text); text-align:right; font-size:12px; }
+
+/* Inline test editor */
+.exam-edit { margin-top:12px; padding:14px; border:1px solid var(--line); border-radius:14px; background:var(--panel-2); }
+.exam-edit .form-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.exam-edit .full { grid-column:1/-1; }
+.exam-edit label { display:flex; flex-direction:column; gap:6px; font-size:12px; color:var(--soft); }
+.exam-edit input, .exam-edit textarea { width:100%; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); }
+.exam-edit textarea { resize:vertical; }
