@@ -539,6 +539,34 @@
     return [...new Set(names.map((name) => tidy(name) || 'Other'))].sort((a, b) => a.localeCompare(b));
   }
 
+  function withWhiteboardPractice(questions, subject) {
+    if (!/mathe|math|algebra/i.test(subject)) return questions;
+    const current = questions.filter((q) => q.kind === 'solve').length;
+    const target = Math.min(6, Math.max(3, Math.ceil(questions.length * 0.2)));
+    const needed = Math.max(0, target - current);
+    if (!needed) return questions;
+    const examId = questions.find((q) => q.examId)?.examId;
+    const practice = [
+      { q: 'Löse x^2 - 5x + 6 = 0.', answer: '$x_1 = 2, x_2 = 3$', accept: ['2;3'], steps: ['$x^2 - 5x + 6 = 0$', '$(x - 2)(x - 3) = 0$', '$x_1 = 2$ oder $x_2 = 3$'], explain: 'Setze beide Faktoren gleich null.' },
+      { q: 'Löse x^2 + 2x - 8 = 0.', answer: '$x_1 = -4, x_2 = 2$', accept: ['-4;2', '2;-4'], steps: ['$x^2 + 2x - 8 = 0$', '$(x + 4)(x - 2) = 0$', '$x_1 = -4$ oder $x_2 = 2$'], explain: 'Faktorisiere und löse beide Faktoren.' },
+      { q: 'Bestimme den Scheitelpunkt von y = x^2 - 6x + 5.', answer: '$S(3|-4)$', steps: ['$x_S = -b/(2a) = 3$', '$y_S = 3^2 - 6·3 + 5 = -4$', '$S(3|-4)$'], explain: 'Berechne x und y des Scheitelpunkts.' },
+      { q: 'Löse 3(x - 2) = 12.', answer: '$x = 6$', accept: ['6'], steps: ['$3(x - 2) = 12$', '$x - 2 = 4$', '$x = 6$'], explain: 'Teile durch 3 und addiere 2.' },
+      { q: 'Bestimme die Nullstellen von f(x) = -x^2 + 4x + 5.', answer: '$x_1 = -1, x_2 = 5$', accept: ['-1;5', '5;-1'], steps: ['$-x^2 + 4x + 5 = 0$', '$x^2 - 4x - 5 = 0$', '$(x + 1)(x - 5) = 0$', '$x_1 = -1$ oder $x_2 = 5$'], explain: 'Multipliziere mit -1 und faktorisiere.' },
+      { q: 'Löse x^2 - 9 = 0.', answer: '$x_1 = -3, x_2 = 3$', accept: ['-3;3', '3;-3'], steps: ['$x^2 = 9$', '$x = ±sqrt(9)$', '$x_1 = -3$ oder $x_2 = 3$'], explain: 'Beim Wurzelziehen beide Vorzeichen beachten.' },
+    ];
+    const result = [];
+    const interval = Math.max(1, Math.ceil(questions.length / (needed + 1)));
+    let added = 0;
+    questions.forEach((question, index) => {
+      result.push(question);
+      if (added < needed && ((index + 1) % interval === 0 || index === questions.length - 1)) {
+        result.push({ ...practice[added], q: 'Whiteboard-Übung: ' + practice[added].q, kind: 'solve', subject, qid: null, examId });
+        added++;
+      }
+    });
+    return result;
+  }
+
   function startQuizForSubject(subject) {
     const questions = activeQuiz().filter((q) => (q.subject || 'Cycling') === subject);
     if (!questions.length) {
@@ -547,7 +575,7 @@
       $('#back-to-subjects').onclick = renderQuizSubjects;
       return;
     }
-    startQuiz(questions, subject);
+    startQuiz(withWhiteboardPractice(questions, subject), subject);
   }
 
   function renderQuizSubjects() {
@@ -856,7 +884,7 @@
 
   // ---------- offline ----------
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js?v=kb5-v21').catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=kb5-v22').catch(() => {});
   }
 
 
