@@ -240,6 +240,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .kxko-record.unread { border-color: var(--lime); }
 .kxko-record p { margin: 4px 0; white-space: pre-wrap; }
 .kxko-record pre { max-width: 100%; overflow: auto; white-space: pre-wrap; }
+.kxko-render-link { display: grid; gap: 6px; width: 100%; color: var(--muted); text-decoration: none; }
+.kxko-render-image { display: block; width: 100%; max-height: min(60vh, 480px); object-fit: contain; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; }
+.kxko-render-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
 .kxko-message.from-user { margin-left: clamp(12px, 8vw, 72px); }
 .kxko-message.from-kxko { margin-right: clamp(12px, 8vw, 72px); }
 .kxko-compose, .kxko-answer-form { display: grid; gap: 8px; margin-top: 14px; }
