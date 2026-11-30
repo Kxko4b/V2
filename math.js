@@ -45,15 +45,16 @@
     let out = '';
     let i = 0;
     while (i < s.length) {
+      const unicodeRoot = s[i] === '√' && s[i + 1] === '(';
       const fn = /^(sqrt|root|frac)\(/.exec(s.slice(i));
-      if (fn && !isLetter(s[i - 1])) {
-        const open = i + fn[0].length - 1;
+      if ((fn || unicodeRoot) && !isLetter(s[i - 1])) {
+        const open = unicodeRoot ? i + 1 : i + fn[0].length - 1;
         const close = matchParen(s, open);
         if (close !== -1) {
           const inner = s.slice(open + 1, close);
           const parts = splitTop(inner);
           let html = '';
-          if (fn[1] === 'sqrt') {
+          if (unicodeRoot || fn[1] === 'sqrt') {
             html = `<span class="m-root"><span class="m-rad">√</span><span class="m-body">${parse(inner)}</span></span>`;
           } else if (fn[1] === 'frac' && parts.length === 2) {
             html = `<span class="m-frac"><span class="m-num">${parse(parts[0])}</span><span class="m-den">${parse(parts[1])}</span></span>`;
@@ -65,6 +66,7 @@
       }
 
       const ch = s[i];
+      if (ch === '²' || ch === '³') { out += `<sup class="m-sc">${ch === '²' ? '2' : '3'}</sup>`; i++; continue; }
       if (ch === '^' || ch === '_') {
         let arg = '', next = i + 1;
         if (s[next] === '(') {
@@ -118,7 +120,7 @@
     return out + esc(buf);
   }
 
-  const looksLikeMaths = (s) => /[\^_]|sqrt\(|root\(|frac\(|<=|>=|!=|\+-/.test(s);
+  const looksLikeMaths = (s) => /[\^_²³√]|sqrt\(|root\(|frac\(|<=|>=|!=|\+-/.test(s);
 
   /** A stored answer is often written plainly (x^2, 2*x). Show it as maths when it looks like maths. */
   function answerHtml(text) {
