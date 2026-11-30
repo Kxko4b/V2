@@ -85,7 +85,7 @@ async function pushToOwner(supabase: ReturnType<typeof createClient>, ownerId: s
   for (const device of devices) {
     const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`, {
       method: "POST", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ message: { token: device.token, notification: { title: notification.title, body: notification.body }, data: { type: "kxko", notification_id: notification.id } } }),
+      body: JSON.stringify({ message: { token: device.token, data: { type: "kxko", title: notification.title, body: notification.body, notification_id: notification.id }, android: { priority: "HIGH" } } }),
       signal: AbortSignal.timeout(8000),
     });
     if (response.ok) sent++;
