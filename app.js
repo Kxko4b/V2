@@ -600,18 +600,18 @@
     if (isChoice) {
       controls = voiceMode
         ? `<button class="btn small" id="quiz-listen" type="button">Read question aloud</button><button class="btn primary wide" id="quiz-speak-answer" type="button">Speak your answer</button><p class="muted small" id="voice-answer-status">Say A, B, C or D, or speak the answer text.</p>`
-        : `<div class="quiz-answer-options">${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${mathAnswer(o)}</span></button>`).join('')}</div>`;
+        : `<div class="quiz-answer-options">${q.options.map((o, i) => `<button class="opt" type="button" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${mathAnswer(o)}</span></button>`).join('')}</div>`;
     } else if (q.kind === 'gap') {
       const parts = q.q.split('___');
       const sentence = parts.map((part, i) => `${mathText(part, q.subject)}${i < parts.length - 1 ? `<input class="gap-input" data-gap-answer="${i}" aria-label="Blank ${i + 1}" autocomplete="off" ${quiz.answered ? 'disabled' : ''}>` : ''}`).join('');
       controls = `<form id="quiz-gap-form" class="gap-form"><div class="gap-sentence">${sentence}</div><button class="btn primary wide" id="quiz-submit-gap" type="button" ${quiz.answered ? 'disabled' : ''}>Check answers</button></form>`;
     } else if (q.kind === 'solve') {
       controls = `<form id="quiz-solve-form" class="solve-form">
-        <label class="field">Your final answer<input id="solve-final-answer" type="text" autocomplete="off" placeholder="e.g. x₁ = −2, x₂ = 3" ${quiz.answered ? 'disabled' : ''}></label>
+        <p class="muted small">Draw your equation and each step. The AI will check the image and point out the first step that needs fixing.</p>
         <div class="whiteboard-wrap">
-          <div class="whiteboard-head"><b>Working / whiteboard</b><span class="muted small">Draw with finger, mouse or Apple Pencil</span></div>
+          <div class="whiteboard-head"><b>Working / whiteboard</b><span class="muted small">Draw with finger, mouse or stylus</span></div>
           <canvas id="work-canvas" class="work-canvas" width="1200" height="620" aria-label="Maths working whiteboard"></canvas>
-          <div class="whiteboard-tools"><button class="btn small on" id="board-pen" type="button">Pen</button><button class="btn small" id="board-eraser" type="button">Eraser</button><button class="btn small" id="board-clear" type="button">Clear</button></div>
+          <div class="whiteboard-tools"><button class="btn small on" id="board-pen" type="button" aria-pressed="true">Pencil</button><button class="btn small" id="board-eraser" type="button" aria-pressed="false">Eraser</button><button class="btn small" id="board-clear" type="button">Clear</button></div>
         </div>
         <button class="btn primary wide" id="quiz-submit-solve" type="button" ${quiz.answered ? 'disabled' : ''}>Check my working</button>
       </form>`;
@@ -620,7 +620,7 @@
       <div class="head"><small class="muted">${esc(q.subject || quiz.subject || '')}</small><small class="muted">Question ${quiz.index + 1} / ${total}</small></div>
       <div class="q-text">${prompt}</div>${controls}
       <p class="feedback" id="feedback"></p>
-      <button class="btn primary wide" id="next-q">${quiz.index + 1 === total ? (quiz.answered ? 'See result' : 'Skip to result') : (quiz.answered ? 'Next question' : 'Skip question')}</button><button class="btn small" id="leave-test" type="button">Back to subjects</button>
+      <button class="btn primary wide" type="button" id="next-q">${quiz.index + 1 === total ? (quiz.answered ? 'See result' : 'Skip to result') : (quiz.answered ? 'Next question' : 'Skip question')}</button><button class="btn small" id="leave-test" type="button">Back to subjects</button>
     </div>`;
     if (isChoice && voiceMode) { $('#quiz-listen')?.addEventListener('click', () => readQuizQuestion(q)); $('#quiz-speak-answer')?.addEventListener('click', () => listenForQuizAnswer(q)); }
     else if (isChoice) { $$('#quiz-body .opt').forEach((b) => { b.onclick = () => answer(Number(b.dataset.i)); }); }
@@ -698,27 +698,44 @@
     const canvas = $('#work-canvas'); if (!canvas) return;
     const ctx = canvas.getContext('2d'); workBoard = { canvas, context: ctx, drawing: false, hasInk: false, tool: 'pen' };
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 7; ctx.strokeStyle = '#202020';
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const point = (event) => { const rect = canvas.getBoundingClientRect(); return { x: (event.clientX - rect.left) * canvas.width / rect.width, y: (event.clientY - rect.top) * canvas.height / rect.height }; };
-    canvas.addEventListener('pointerdown', (event) => { event.preventDefault(); canvas.setPointerCapture(event.pointerId); workBoard.drawing = true; const p = point(event); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + .1, p.y + .1); ctx.stroke(); if (workBoard.tool === 'pen') workBoard.hasInk = true; });
-    canvas.addEventListener('pointermove', (event) => { if (!workBoard.drawing) return; event.preventDefault(); const p = point(event); ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = workBoard.tool === 'eraser' ? 34 : 7; ctx.strokeStyle = workBoard.tool === 'eraser' ? '#fff' : '#202020'; ctx.lineTo(p.x, p.y); ctx.stroke(); });
+    const setTool = (tool) => {
+      workBoard.tool = tool;
+      $('#board-pen').classList.toggle('on', tool === 'pen'); $('#board-pen').setAttribute('aria-pressed', String(tool === 'pen'));
+      $('#board-eraser').classList.toggle('on', tool === 'eraser'); $('#board-eraser').setAttribute('aria-pressed', String(tool === 'eraser'));
+    };
+    canvas.addEventListener('pointerdown', (event) => {
+      event.preventDefault(); canvas.setPointerCapture(event.pointerId); workBoard.drawing = true;
+      const p = point(event); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + .1, p.y + .1);
+      ctx.lineWidth = (workBoard.tool === 'eraser' ? 18 : 3) * canvas.width / canvas.getBoundingClientRect().width;
+      ctx.strokeStyle = workBoard.tool === 'eraser' ? '#fff' : '#202020'; ctx.stroke();
+      if (workBoard.tool === 'pen') workBoard.hasInk = true;
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      if (!workBoard.drawing) return; event.preventDefault(); const p = point(event);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.lineWidth = (workBoard.tool === 'eraser' ? 18 : 3) * canvas.width / canvas.getBoundingClientRect().width;
+      ctx.strokeStyle = workBoard.tool === 'eraser' ? '#fff' : '#202020'; ctx.lineTo(p.x, p.y); ctx.stroke();
+      if (workBoard.tool === 'pen') workBoard.hasInk = true;
+    });
     const stop = () => { workBoard.drawing = false; ctx.globalCompositeOperation = 'source-over'; };
     canvas.addEventListener('pointerup', stop); canvas.addEventListener('pointercancel', stop); canvas.addEventListener('lostpointercapture', stop);
-    $('#board-pen').addEventListener('click', () => { workBoard.tool = 'pen'; $('#board-pen').classList.add('on'); $('#board-eraser').classList.remove('on'); });
-    $('#board-eraser').addEventListener('click', () => { workBoard.tool = 'eraser'; $('#board-eraser').classList.add('on'); $('#board-pen').classList.remove('on'); });
+    $('#board-pen').addEventListener('click', () => setTool('pen'));
+    $('#board-eraser').addEventListener('click', () => setTool('eraser'));
     $('#board-clear').addEventListener('click', () => { ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); workBoard.hasInk = false; });
   }
   async function submitSolveAnswer(q) {
-    const answer = $('#solve-final-answer')?.value.trim() || '';
+    const answer = '';
     const imageData = workBoard.hasInk && workBoard.canvas ? workBoard.canvas.toDataURL('image/jpeg', 0.72) : '';
-    if (!answer && !imageData) { $('#solve-final-answer')?.focus(); return; }
+    if (!imageData) { $('#feedback').textContent = 'Draw your working on the whiteboard before asking for a check.'; return; }
     if (!imageData && answer && q.accept?.length && MATH.solveMatches(answer, q.accept)) { markWrittenAnswer(true, `Correct. ${q.explain || ''}`.trim()); return; }
     if (!q.examId || !sbSignedIn()) { $('#feedback').textContent = 'Sign in is required for AI marking. Your answer is still here — sign in and submit again.'; return; }
     const submit = $('#quiz-submit-solve'); if (submit) { submit.disabled = true; submit.textContent = 'Checking your work…'; }
     try {
       let result;
       if (imageData) {
-        const response = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { action: 'grade_image', exam_id: q.examId, question: q.q, answer, reference: q.answer, subject: q.subject, image_data: imageData } });
+        const response = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { action: 'grade_image', exam_id: q.examId, question: q.q, answer, reference: [q.answer, q.steps?.length ? `Suggested steps: ${q.steps.join(' → ')}` : '', q.explain].filter(Boolean).join('\n'), subject: q.subject, image_data: imageData } });
         result = response?.result;
       } else {
         const response = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { action: 'grade', exam_id: q.examId, answers: [{ id: 'current', question: q.q, answer, reference: q.answer, kind: 'written' }] } });
@@ -763,7 +780,7 @@
       if (idx === i && i !== q.answer) b.classList.add('wrong');
     });
     const fb = $('#feedback');
-    fb.textContent = i === q.answer ? `Correct. ${q.explain || ''}`.trim() : `Not quite. The correct answer is ${q.options[q.answer]}.${q.explain ? ` ${q.explain}` : ''}`;
+    fb.innerHTML = mathText(i === q.answer ? `Correct. ${q.explain || ''}`.trim() : `Not quite. The correct answer is ${q.options[q.answer]}.${q.explain ? ` ${q.explain}` : ''}`, q.subject || quiz.subject);
     fb.className = `feedback ${i === q.answer ? 'good' : 'bad'}`;
     $('#quiz-score').textContent = `Score ${quiz.score}`;
     updateQuizTimer();
@@ -839,7 +856,7 @@
 
   // ---------- offline ----------
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js?v=kb5-v20').catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=kb5-v21').catch(() => {});
   }
 
 
