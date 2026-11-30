@@ -886,7 +886,7 @@
 
   // ---------- offline ----------
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js?v=kb5-v22').catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=kb5-v23').catch(() => {});
   }
 
 
@@ -912,7 +912,7 @@
     const res = await fetch(`${SB.url}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;
-    if (!res.ok) { const err = new Error(data?.message || data?.error_description || data?.msg || `HTTP ${res.status}`); err.status = res.status; throw err; }
+    if (!res.ok) { const err = new Error(data?.error || data?.message || data?.error_description || data?.msg || `HTTP ${res.status}`); err.status = res.status; throw err; }
     return data;
   }
 
