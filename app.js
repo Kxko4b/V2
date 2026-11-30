@@ -478,6 +478,42 @@
   $('#again-btn').addEventListener('click', () => grade(false));
   $('#reset-study').addEventListener('click', () => { const b = getBoxes(); deck().forEach((c) => delete b[c.id]); write(K.study, b); renderStudy(); });
 
+  // ---------- quiz voice playback (ported from the native Cycling Quiz) ----------
+  let quizAudio = null, quizAudioUrl = null;
+  function stopQuizVoice() {
+    if (quizAudio) { quizAudio.pause(); quizAudio.src = ''; quizAudio = null; }
+    if (quizAudioUrl) { URL.revokeObjectURL(quizAudioUrl); quizAudioUrl = null; }
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+  }
+  async function readQuizQuestion(q) {
+    const button = $('#quiz-listen'); if (!button) return;
+    stopQuizVoice(); stopQuizTimer(); button.disabled = true; button.textContent = 'Preparing voice…';
+    const spoken = `${q.q}. ${q.options.map((o, i) => `${'ABCD'[i] || i + 1}. ${o}`).join('. ')}`;
+    const lang = /english|englisch/i.test(q.subject || '') ? 'en-GB' : 'de-DE';
+    try {
+      const session = sbSession();
+      if (!session?.access_token) throw new Error('No signed-in session for server voice.');
+      const res = await fetch(`${SB.url}/functions/v1/quiz-voice`, { method: 'POST', headers: { apikey: SB.key, Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: spoken, lang }) });
+      if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.reason || data.error || `Voice server HTTP ${res.status}`); }
+      const blob = await res.blob(); quizAudioUrl = URL.createObjectURL(blob); quizAudio = new Audio(quizAudioUrl);
+      button.textContent = 'Playing…';
+      await quizAudio.play();
+      quizAudio.onended = () => { stopQuizVoice(); button.disabled = false; button.textContent = 'Listen again'; if (!quiz.answered) startQuestionTimer(); };
+    } catch (error) {
+      stopQuizVoice();
+      // If the server voice is unavailable, use the device's speech engine instead of blocking the quiz.
+      if ('speechSynthesis' in window) {
+        const utterance = new SpeechSynthesisUtterance(spoken); utterance.lang = lang;
+        button.textContent = 'Device voice…';
+        utterance.onend = () => { button.disabled = false; button.textContent = 'Listen again'; if (!quiz.answered) startQuestionTimer(); };
+        utterance.onerror = () => { button.disabled = false; button.textContent = 'Listen'; if (!quiz.answered) startQuestionTimer(); };
+        speechSynthesis.speak(utterance);
+      } else {
+        button.disabled = false; button.textContent = 'Listen'; $('#quiz-banner').textContent = `Voice unavailable: ${error.message}`; if (!quiz.answered) startQuestionTimer();
+      }
+    }
+  }
+
   // ---------- quiz with timer ----------
   let quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [] };
   let qTimer = null, qLeft = 0;
@@ -524,11 +560,13 @@
     const q = qs[quiz.index];
     body.innerHTML = `<div class="panel">
       <p class="q-text">${esc(q.q)}</p>
+      <button class="btn small" id="quiz-listen" type="button">Listen</button>
       <div>${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${esc(o)}</span></button>`).join('')}</div>
       <p class="feedback" id="feedback"></p>
       <button class="btn primary wide" id="next-q" ${quiz.answered ? '' : 'disabled'}>${quiz.index + 1 === total ? 'See result' : 'Next question'}</button>
     </div>`;
-    $$('#quiz-body .opt').forEach((b) => b.addEventListener('click', () => answer(Number(b.dataset.i))));
+    $('#quiz-listen')?.addEventListener('click', () => readQuizQuestion(q));
+    $('#quiz-body .opt').forEach((b) => b.addEventListener('click', () => answer(Number(b.dataset.i))));
     $('#next-q').addEventListener('click', () => { if (!quiz.answered) return; quiz.index++; quiz.answered = false; quiz.picked = null; renderQuiz(); startQuestionTimer(); });
     if (quiz.answered) markAnswer(quiz.picked); else startQuestionTimer();
   }
