@@ -412,3 +412,22 @@ html[data-density="compact"] .split, html[data-density="compact"] .test-row { pa
 .quiz-answer-options { display:grid; gap:9px; margin:14px 0; }
 .quiz-text-answer { display:grid; gap:10px; margin-top:16px; }
 .quiz-text-answer .field { margin:0; }
+
+/* Rendered maths notation */
+.m { display:inline-flex; align-items:baseline; gap:1px; white-space:nowrap; font-family:Georgia,serif; font-size:1.08em; }
+.m-sc { font-size:.72em; line-height:0; position:relative; vertical-align:baseline; }
+.m-frac { display:inline-flex; flex-direction:column; vertical-align:middle; text-align:center; line-height:1.15; font-size:.9em; margin:0 .12em; }
+.m-num { border-bottom:1px solid currentColor; padding:0 .18em .08em; }
+.m-den { padding:.08em .18em 0; }
+.m-root { display:inline-flex; align-items:stretch; vertical-align:middle; }
+.m-rad { font-size:1.45em; line-height:1; }
+.m-body { border-top:1px solid currentColor; padding:.04em .12em 0; margin-top:.08em; }
+.m-idx { font-size:.62em; align-self:flex-start; margin-right:-.12em; }
+.gap-form,.solve-form { display:grid; gap:14px; margin-top:14px; }
+.gap-sentence { font-size:18px; line-height:2.5; }
+.gap-input { display:inline-block; width:min(150px,28vw); min-width:76px; margin:0 5px; padding:7px 9px; border:1px solid var(--line); border-radius:9px; background:var(--bg-2); color:var(--text); vertical-align:middle; }
+.whiteboard-wrap { display:grid; gap:9px; }
+.whiteboard-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:8px; }
+.work-canvas { display:block; width:100%; height:auto; aspect-ratio:1200/620; border:1px solid var(--line); border-radius:14px; background:#fff; touch-action:none; cursor:crosshair; }
+.whiteboard-tools { display:flex; flex-wrap:wrap; gap:8px; }
+.whiteboard-tools .on { border-color:var(--lime); color:var(--lime); background:var(--lime-soft); }

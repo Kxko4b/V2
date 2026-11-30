@@ -18,6 +18,13 @@
   const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
   const pad = (n) => String(n).padStart(2, '0');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const MATH = window.KBMath || { html: esc, answerHtml: esc, gapMatches: () => false, solveMatches: () => false, looksLikeMaths: () => false };
+  function mathText(value, subject = '') {
+    let source = String(value ?? '');
+    if (/math|mathe|physik|physics|chemie|chemistry/i.test(subject) && !source.includes('$') && MATH.looksLikeMaths(source)) source = `$${source}$`;
+    return MATH.html(source);
+  }
+  const mathAnswer = (value) => MATH.answerHtml(String(value ?? ''));
 
   const defaults = { goalKm: 100, units: 'km', autoPause: false, theme: 'system', quizMode: 'normal' };
   const settings = () => ({ ...defaults, ...read(K.settings, {}) });
@@ -454,8 +461,8 @@
     $('.flash-actions').classList.toggle('hidden', done);
     $('.flashwrap').classList.toggle('hidden', done);
     if (done) return;
-    $('#flash-front').textContent = studyCard.front;
-    $('#flash-back').textContent = studyCard.back;
+    $('#flash-front').innerHTML = mathText(studyCard.front, studyCard.topic);
+    $('#flash-back').innerHTML = mathText(studyCard.back, studyCard.topic);
     $('#flash').classList.remove('flipped');
     $('#show-btn').classList.remove('hidden');
     $('#grade-btns').classList.add('hidden');
@@ -568,12 +575,10 @@
     if (!total || !quiz.subject) { body.innerHTML = ''; renderQuizSubjects(); return; }
     $('#quiz-subjects').classList.add('hidden');
     $('#quiz-session-panel').classList.remove('hidden');
-    $('#quiz-mode-note').textContent = settings().quizMode === 'voice' ? 'Voice-controlled test · no countdown.' : 'Normal test · tap or type your answer · no countdown.';
+    $('#quiz-mode-note').textContent = settings().quizMode === 'voice' ? 'Voice mode for multiple-choice questions. Written maths tasks use the whiteboard.' : 'Normal test · take your time.';
     $('#quiz-progress').textContent = quiz.index >= total ? 'Finished' : `${quiz.subject} · Question ${quiz.index + 1} of ${total}`;
     $('#quiz-score').textContent = `Score ${quiz.score}`;
     $('#quiz-bar').style.width = `${total ? quiz.index / total * 100 : 0}%`;
-    if (!total) { stopQuizTimer(); updateQuizTimer(); body.innerHTML = ''; renderQuizSubjects(); return; }
-
     if (quiz.index >= total) {
       stopQuizTimer(); updateQuizTimer();
       if (!quiz.statsSessionLogged) { recordStudySession(quiz.index, quiz.score); quiz.statsSessionLogged = true; }
@@ -588,20 +593,42 @@
       $('#retry-wrong')?.addEventListener('click', () => startQuiz(quiz.wrong.slice(), quiz.subject));
       return;
     }
-
-    const q = qs[quiz.index], voiceMode = settings().quizMode === 'voice';
+    const q = qs[quiz.index], isChoice = !q.kind || q.kind === 'choice';
+    const voiceMode = settings().quizMode === 'voice' && isChoice;
+    const prompt = mathText(q.q, q.subject || quiz.subject);
+    let controls = '';
+    if (isChoice) {
+      controls = voiceMode
+        ? `<button class="btn small" id="quiz-listen" type="button">Read question aloud</button><button class="btn primary wide" id="quiz-speak-answer" type="button">Speak your answer</button><p class="muted small" id="voice-answer-status">Say A, B, C or D, or speak the answer text.</p>`
+        : `<div class="quiz-answer-options">${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${mathAnswer(o)}</span></button>`).join('')}</div><form id="quiz-text-answer" class="quiz-text-answer"><label class="field">Or type your answer<input id="quiz-answer-input" type="text" autocomplete="off" placeholder="Type an answer…" ${quiz.answered ? 'disabled' : ''}></label><button class="btn primary wide" type="submit" ${quiz.answered ? 'disabled' : ''}>Submit answer</button></form>`;
+    } else if (q.kind === 'gap') {
+      const parts = q.q.split('___');
+      const sentence = parts.map((part, i) => `${mathText(part, q.subject)}${i < parts.length - 1 ? `<input class="gap-input" data-gap-answer="${i}" aria-label="Blank ${i + 1}" autocomplete="off" ${quiz.answered ? 'disabled' : ''}>` : ''}`).join('');
+      controls = `<form id="quiz-gap-form" class="gap-form"><div class="gap-sentence">${sentence}</div><button class="btn primary wide" type="submit" ${quiz.answered ? 'disabled' : ''}>Check answers</button></form>`;
+    } else if (q.kind === 'solve') {
+      controls = `<form id="quiz-solve-form" class="solve-form">
+        <label class="field">Your final answer<input id="solve-final-answer" type="text" autocomplete="off" placeholder="e.g. x₁ = −2, x₂ = 3" ${quiz.answered ? 'disabled' : ''}></label>
+        <div class="whiteboard-wrap">
+          <div class="whiteboard-head"><b>Working / whiteboard</b><span class="muted small">Draw with finger, mouse or Apple Pencil</span></div>
+          <canvas id="work-canvas" class="work-canvas" width="1200" height="620" aria-label="Maths working whiteboard"></canvas>
+          <div class="whiteboard-tools"><button class="btn small on" id="board-pen" type="button">Pen</button><button class="btn small" id="board-eraser" type="button">Eraser</button><button class="btn small" id="board-clear" type="button">Clear</button></div>
+        </div>
+        <button class="btn primary wide" type="submit" ${quiz.answered ? 'disabled' : ''}>Check my working</button>
+      </form>`;
+    }
     body.innerHTML = `<div class="panel">
       <div class="head"><small class="muted">${esc(q.subject || quiz.subject || '')}</small><small class="muted">Question ${quiz.index + 1} / ${total}</small></div>
-      <p class="q-text">${esc(q.q)}</p>
-      ${voiceMode ? `<button class="btn small" id="quiz-listen" type="button">Read question aloud</button><button class="btn primary wide" id="quiz-speak-answer" type="button">Speak your answer</button><p class="muted small" id="voice-answer-status">Say A, B, C or D, or speak the answer text.</p>` : `<div class="quiz-answer-options">${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${esc(o)}</span></button>`).join('')}</div><form id="quiz-text-answer" class="quiz-text-answer"><label class="field">Or type your answer<input id="quiz-answer-input" type="text" autocomplete="off" placeholder="Type an answer…" ${quiz.answered ? 'disabled' : ''}></label><button class="btn primary wide" type="submit" ${quiz.answered ? 'disabled' : ''}>Submit answer</button></form>`}
+      <div class="q-text">${prompt}</div>${controls}
       <p class="feedback" id="feedback"></p>
       <button class="btn primary wide" id="next-q" ${quiz.answered ? '' : 'disabled'}>${quiz.index + 1 === total ? 'See result' : 'Next question'}</button><button class="btn small" id="leave-test" type="button">Back to subjects</button>
     </div>`;
-    if (voiceMode) { $('#quiz-listen')?.addEventListener('click', () => readQuizQuestion(q)); $('#quiz-speak-answer')?.addEventListener('click', () => listenForQuizAnswer(q)); }
-    else { $('#quiz-body .opt').forEach((b) => b.addEventListener('click', () => answer(Number(b.dataset.i)))); $('#quiz-text-answer')?.addEventListener('submit', (event) => { event.preventDefault(); submitTypedAnswer($('#quiz-answer-input').value); }); }
-    $('#next-q').addEventListener('click', () => { if (!quiz.answered) return; quiz.index++; quiz.answered = false; quiz.picked = null; quiz.listening = false; renderQuiz(); });
+    if (isChoice && voiceMode) { $('#quiz-listen')?.addEventListener('click', () => readQuizQuestion(q)); $('#quiz-speak-answer')?.addEventListener('click', () => listenForQuizAnswer(q)); }
+    else if (isChoice) { $('#quiz-body .opt').forEach((b) => b.addEventListener('click', () => answer(Number(b.dataset.i)))); $('#quiz-text-answer')?.addEventListener('submit', (event) => { event.preventDefault(); submitTypedAnswer($('#quiz-answer-input').value); }); }
+    else if (q.kind === 'gap') $('#quiz-gap-form')?.addEventListener('submit', (event) => { event.preventDefault(); submitGapAnswer(q); });
+    else if (q.kind === 'solve') { setupWorkBoard(); $('#quiz-solve-form')?.addEventListener('submit', (event) => { event.preventDefault(); submitSolveAnswer(q); }); }
+    $('#next-q').addEventListener('click', () => { if (!quiz.answered) return; quiz.index++; quiz.answered = false; quiz.picked = null; quiz.feedback = ''; quiz.listening = false; renderQuiz(); });
     $('#leave-test').addEventListener('click', () => { quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [], subject: null }; renderQuiz(); });
-    if (quiz.answered) markAnswer(quiz.picked);
+    if (quiz.answered) { if (isChoice) markAnswer(quiz.picked); else markWrittenFeedback(); }
   }
 
   function answer(i) {
@@ -612,6 +639,70 @@
     if (correct) quiz.score++; else quiz.wrong.push(q);
     recordStudyAnswer(correct); reportAnswer(q.qid, correct); markAnswer(i);
     const next = $('#next-q'); if (next) next.disabled = false;
+  }
+
+  function markWrittenFeedback() {
+    const fb = $('#feedback'); if (!fb) return;
+    fb.innerHTML = mathText(quiz.feedback || '', quiz.subject);
+    fb.className = `feedback ${quiz.picked ? 'good' : 'bad'}`;
+    const next = $('#next-q'); if (next) next.disabled = false;
+  }
+  function markWrittenAnswer(correct, feedback) {
+    if (quiz.answered) return;
+    stopQuizTimer(); stopQuizVoice();
+    quiz.answered = true; quiz.picked = Boolean(correct); quiz.feedback = String(feedback || (correct ? 'Correct.' : 'Not quite.'));
+    if (correct) quiz.score++; else quiz.wrong.push(quiz.questions[quiz.index]);
+    recordStudyAnswer(Boolean(correct)); reportAnswer(quiz.questions[quiz.index].qid, Boolean(correct));
+    markWrittenFeedback();
+    const next = $('#next-q'); if (next) next.disabled = false;
+    $('#quiz-score').textContent = `Score ${quiz.score}`;
+    $('#quiz-solve-form button[type="submit"], #quiz-gap-form button[type="submit"]')?.setAttribute('disabled', '');
+    $$('#quiz-body input').forEach((input) => { input.disabled = true; });
+  }
+  function submitGapAnswer(q) {
+    const inputs = $$('#quiz-body [data-gap-answer]'), values = inputs.map((input) => input.value.trim());
+    if (values.some((value) => !value)) { inputs.find((input) => !input.value.trim())?.focus(); return; }
+    const correct = values.length === q.answers.length && values.every((value, i) => MATH.gapMatches(value, q.answers[i]));
+    markWrittenAnswer(correct, correct ? `Correct. ${q.explain || ''}`.trim() : `Not quite. Expected: ${q.answers.join(' · ')}.${q.explain ? ` ${q.explain}` : ''}`);
+  }
+  let workBoard = { canvas: null, context: null, drawing: false, hasInk: false, tool: 'pen' };
+  function setupWorkBoard() {
+    const canvas = $('#work-canvas'); if (!canvas) return;
+    const ctx = canvas.getContext('2d'); workBoard = { canvas, context: ctx, drawing: false, hasInk: false, tool: 'pen' };
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 7; ctx.strokeStyle = '#202020';
+    const point = (event) => { const rect = canvas.getBoundingClientRect(); return { x: (event.clientX - rect.left) * canvas.width / rect.width, y: (event.clientY - rect.top) * canvas.height / rect.height }; };
+    canvas.addEventListener('pointerdown', (event) => { event.preventDefault(); canvas.setPointerCapture(event.pointerId); workBoard.drawing = true; const p = point(event); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + .1, p.y + .1); ctx.stroke(); if (workBoard.tool === 'pen') workBoard.hasInk = true; });
+    canvas.addEventListener('pointermove', (event) => { if (!workBoard.drawing) return; event.preventDefault(); const p = point(event); ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = workBoard.tool === 'eraser' ? 34 : 7; ctx.strokeStyle = workBoard.tool === 'eraser' ? '#fff' : '#202020'; ctx.lineTo(p.x, p.y); ctx.stroke(); });
+    const stop = () => { workBoard.drawing = false; ctx.globalCompositeOperation = 'source-over'; };
+    canvas.addEventListener('pointerup', stop); canvas.addEventListener('pointercancel', stop); canvas.addEventListener('lostpointercapture', stop);
+    $('#board-pen').addEventListener('click', () => { workBoard.tool = 'pen'; $('#board-pen').classList.add('on'); $('#board-eraser').classList.remove('on'); });
+    $('#board-eraser').addEventListener('click', () => { workBoard.tool = 'eraser'; $('#board-eraser').classList.add('on'); $('#board-pen').classList.remove('on'); });
+    $('#board-clear').addEventListener('click', () => { ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); workBoard.hasInk = false; });
+  }
+  async function submitSolveAnswer(q) {
+    const answer = $('#solve-final-answer')?.value.trim() || '';
+    const imageData = workBoard.hasInk && workBoard.canvas ? workBoard.canvas.toDataURL('image/jpeg', 0.72) : '';
+    if (!answer && !imageData) { $('#solve-final-answer')?.focus(); return; }
+    if (!imageData && answer && q.accept?.length && MATH.solveMatches(answer, q.accept)) { markWrittenAnswer(true, `Correct. ${q.explain || ''}`.trim()); return; }
+    if (!q.examId || !sbSignedIn()) { $('#feedback').textContent = 'Sign in is required for AI marking. Your answer is still here — sign in and submit again.'; return; }
+    const submit = $('#quiz-solve-form button[type="submit"]'); if (submit) { submit.disabled = true; submit.textContent = 'Checking your work…'; }
+    try {
+      let result;
+      if (imageData) {
+        const response = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { action: 'grade_image', exam_id: q.examId, question: q.q, answer, reference: q.answer, subject: q.subject, image_data: imageData } });
+        result = response?.result;
+      } else {
+        const response = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { action: 'grade', exam_id: q.examId, answers: [{ id: 'current', question: q.q, answer, reference: q.answer, kind: 'written' }] } });
+        result = response?.results?.[0];
+      }
+      if (!result) throw new Error('The AI did not return feedback.');
+      const points = Number(result.points ?? 0), correct = typeof result.correct === 'boolean' ? result.correct : points >= 0.75;
+      markWrittenAnswer(correct, [result.feedback, result.next_hint].filter(Boolean).join(' ') || (correct ? 'Correct.' : 'Review the steps and try again.'));
+    } catch (error) {
+      if (submit) { submit.disabled = false; submit.textContent = 'Try checking again'; }
+      $('#feedback').textContent = `Could not check the work: ${error.message}`;
+    }
   }
 
   function normaliseAnswer(value) { return String(value || '').toLocaleLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
@@ -829,10 +920,11 @@
         const topics = tidy(exam.topics);
         if (!topics) continue;
         const existing = await sbCall(`/rest/v1/exam_questions?select=id,kind&exam_id=eq.${exam.id}`);
-        const usable = existing.filter((r) => ['choice', 'cover', 'match'].includes(r.kind)).length;
+        const usable = existing.filter((r) => ['choice', 'cover', 'match', 'gap', 'solve'].includes(r.kind)).length;
         const choices = existing.filter((r) => r.kind === 'choice').length;
+        const hasWrittenTasks = existing.some((r) => ['gap', 'solve'].includes(r.kind));
         const isMath = /math|mathe/i.test(tidy(exam.subject));
-        if (usable === 0 || (isMath && choices < 3)) await generateQuizFromTopics(exam.id);
+        if (usable === 0 || (isMath && choices < 3 && !hasWrittenTasks)) await generateQuizFromTopics(exam.id);
       }
       // Reload after asynchronous generation has completed.
       exams = await sbCall('/rest/v1/exams?select=id,subject,exam_date,topics,round&order=exam_date.asc');
@@ -864,11 +956,18 @@
             const options = shuffle([...shuffle(others).slice(0, 2), match]);
             quiz.push({ qid: row.id, examId: row.exam_id, subject, q: `Which explanation fits “${term}”?`, options, answer: options.indexOf(match), explain: tidy(pair.explain) });
           });
+               } else if (row.kind === 'gap') {
+          const text = tidy(p.text), answers = Array.isArray(p.answers) ? p.answers.map((a) => tidy(a)).filter(Boolean) : [];
+          const blanks = (text.match(/___/g) || []).length;
+          if (text && blanks >= 1 && blanks <= 3 && answers.length === blanks) quiz.push({ kind: 'gap', qid: row.id, examId: row.exam_id, subject, q: text, answers, explain: tidy(p.explain) });
+        } else if (row.kind === 'solve') {
+          const question = tidy(p.question), answer = tidy(p.answer);
+          if (question && answer) quiz.push({ kind: 'solve', qid: row.id, examId: row.exam_id, subject, q: question, answer, accept: Array.isArray(p.accept) ? p.accept.map((a) => tidy(a)).filter(Boolean) : [], steps: Array.isArray(p.steps) ? p.steps.map((s) => tidy(s)).filter(Boolean) : [], explain: tidy(p.explain) });
         }
       }
       remote.examList = exams.map((e) => ({
         id: e.id, subject: tidy(e.subject) || 'Test', date: e.exam_date, round: e.round, topics: tidy(e.topics),
-        count: rows.filter((r) => r.exam_id === e.id && ['choice', 'cover', 'match'].includes(r.kind)).length
+        count: rows.filter((r) => r.exam_id === e.id && ['choice', 'cover', 'match', 'gap', 'solve'].includes(r.kind)).length
       }));
       remote.cards = cards; remote.quiz = quiz;
       remote.status = exams.length ? (quiz.length || cards.length ? 'live' : 'no-questions') : 'no-exams';
