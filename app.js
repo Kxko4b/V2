@@ -6,7 +6,7 @@
   const DAY = 86_400_000;
   const MAX_ACCURACY_M = 25, MIN_STEP_M = 2, MIN_CLIMB_M = 0.8;
   const STOP_SPEED_MPS = 0.8, STOP_AFTER_SEC = 8;
-  const MAX_BOX = 5, QUIZ_SECONDS = 15;
+  const MAX_BOX = 5, QUIZ_SECONDS = 15, GAP_SECONDS = 40;
   const K = { rides: 'kb4.rides', study: 'kb4.study', settings: 'kb4.settings' };
 
   // Old tab names still work (bookmarks, saved defaults). Each maps to a main tab plus a sub-section.
@@ -18,6 +18,9 @@
   const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
   const pad = (n) => String(n).padStart(2, '0');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // Maths notation ($x^2$, sqrt(), frac() ...) lives in math.js. If it failed to load, text is simply shown escaped.
+  const M = window.KBMath || { html: esc, answerHtml: esc, gapMatches: () => false, solveMatches: () => false };
 
   const defaults = { goalKm: 100, units: 'km', autoPause: false, theme: 'system' };
   const settings = () => ({ ...defaults, ...read(K.settings, {}) });
@@ -415,8 +418,8 @@
     $('.flash-actions').classList.toggle('hidden', done);
     $('.flashwrap').classList.toggle('hidden', done);
     if (done) return;
-    $('#flash-front').textContent = studyCard.front;
-    $('#flash-back').textContent = studyCard.back;
+    $('#flash-front').innerHTML = M.html(studyCard.front);
+    $('#flash-back').innerHTML = M.html(studyCard.back);
     $('#flash').classList.remove('flipped');
     $('#show-btn').classList.remove('hidden');
     $('#grade-btns').classList.add('hidden');
@@ -440,26 +443,59 @@
   $('#again-btn').addEventListener('click', () => grade(false));
   $('#reset-study').addEventListener('click', () => { const b = getBoxes(); deck().forEach((c) => delete b[c.id]); write(K.study, b); renderStudy(); });
 
-  // ---------- quiz with timer ----------
-  let quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [] };
-  let qTimer = null, qLeft = 0;
+  // ---------- quiz: multiple choice, fill in the gaps, solve it yourself ----------
+  // A question is one of: choice (default), { type: 'gap' } or { type: 'solve' }. Maths in the text is written $x^2$ (see math.js).
+  let quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [], reveal: null };
+  let qTimer = null, qLeft = 0, qTotal = QUIZ_SECONDS;
+
+  const timerBar = () => $('#quiz-timer').parentElement;
+  const nextLabel = (total) => (quiz.index + 1 === total ? 'See result' : 'Next question');
+  const say = (id, text, good) => { const el = $(id); if (el) { el.textContent = text; el.className = `feedback ${good ? 'good' : 'bad'}`; } };
 
   function startQuiz(questions = activeQuiz()) {
-    quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions };
+    quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions, reveal: null };
     renderQuiz();
   }
 
   function stopQuizTimer() { clearInterval(qTimer); qTimer = null; }
-  function startQuestionTimer() {
-    stopQuizTimer(); qLeft = QUIZ_SECONDS;
+  // seconds = 0 means "no timer" (solve-it-yourself tasks).
+  function startQuestionTimer(seconds) {
+    stopQuizTimer();
+    timerBar().classList.toggle('hidden', !seconds);
+    if (!seconds) return;
+    qTotal = seconds; qLeft = seconds;
     updateQuizTimer();
     qTimer = setInterval(() => {
       qLeft -= 0.1;
-      if (qLeft <= 0) { stopQuizTimer(); answer(-1); return; }
+      if (qLeft <= 0) { stopQuizTimer(); timeUp(); return; }
       updateQuizTimer();
     }, 100);
   }
-  function updateQuizTimer() { $('#quiz-timer').style.width = `${Math.max(0, qLeft / QUIZ_SECONDS * 100)}%`; }
+  function updateQuizTimer() { $('#quiz-timer').style.width = `${Math.max(0, qLeft / qTotal * 100)}%`; }
+  function timeUp() {
+    const q = quiz.questions[quiz.index];
+    if (!q || quiz.answered) return;
+    if (q.type === 'gap') checkGap(true); else answer(-1);
+  }
+
+  // Scores the question once, whatever its type.
+  function settle(correct) {
+    if (quiz.answered) return;
+    stopQuizTimer();
+    quiz.answered = true;
+    const q = quiz.questions[quiz.index];
+    if (correct) quiz.score++; else quiz.wrong.push(q);
+    reportAnswer(q.qid, correct);
+    $('#quiz-score').textContent = `Score ${quiz.score}`;
+  }
+
+  function bindNext() {
+    $('#next-q').addEventListener('click', () => {
+      if (!quiz.answered) return;
+      quiz.index++; quiz.answered = false; quiz.picked = null; quiz.reveal = null;
+      renderQuiz();
+    });
+  }
 
   function renderQuiz() {
     quizBanner();
@@ -467,10 +503,10 @@
     $('#quiz-progress').textContent = quiz.index >= total ? 'Finished' : `Question ${quiz.index + 1} of ${total}`;
     $('#quiz-score').textContent = `Score ${quiz.score}`;
     $('#quiz-bar').style.width = `${total ? quiz.index / total * 100 : 0}%`;
-    if (!total) { stopQuizTimer(); updateQuizTimer(); body.innerHTML = '<div class="panel empty"><h2>No questions</h2><p class="muted">Add questions in data/content.js.</p></div>'; return; }
+    if (!total) { stopQuizTimer(); body.innerHTML = '<div class="panel empty"><h2>No questions</h2><p class="muted">Add questions in data/content.js.</p></div>'; return; }
 
     if (quiz.index >= total) {
-      stopQuizTimer(); $('#quiz-timer').style.width = '0%';
+      stopQuizTimer(); timerBar().classList.remove('hidden'); $('#quiz-timer').style.width = '0%';
       const pct = Math.round(quiz.score / total * 100);
       body.innerHTML = `<div class="panel done"><span class="label">Result</span><div class="score-big">${quiz.score}/${total}</div>
         <p class="muted">${pct >= 80 ? 'Strong round.' : pct >= 50 ? 'Solid. Review the misses.' : 'Keep going, repetition works.'}</p>
@@ -483,24 +519,31 @@
     }
 
     const q = qs[quiz.index];
+    if (q.type === 'gap') renderGap(q, total, body);
+    else if (q.type === 'solve') renderSolve(q, total, body);
+    else renderChoice(q, total, body);
+  }
+
+  // --- multiple choice ---
+  function renderChoice(q, total, body) {
     body.innerHTML = `<div class="panel">
-      <p class="q-text">${esc(q.q)}</p>
-      <div>${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${esc(o)}</span></button>`).join('')}</div>
+      <p class="q-text">${M.html(q.q)}</p>
+      <div>${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${M.html(o)}</span></button>`).join('')}</div>
       <p class="feedback" id="feedback"></p>
-      <button class="btn primary wide" id="next-q" ${quiz.answered ? '' : 'disabled'}>${quiz.index + 1 === total ? 'See result' : 'Next question'}</button>
+      <div class="explain" id="explain"></div>
+      <button class="btn primary wide" id="next-q" ${quiz.answered ? '' : 'disabled'}>${nextLabel(total)}</button>
     </div>`;
     $$('#quiz-body .opt').forEach((b) => b.addEventListener('click', () => answer(Number(b.dataset.i))));
-    $('#next-q').addEventListener('click', () => { if (!quiz.answered) return; quiz.index++; quiz.answered = false; quiz.picked = null; renderQuiz(); startQuestionTimer(); });
-    if (quiz.answered) markAnswer(quiz.picked); else startQuestionTimer();
+    bindNext();
+    if (quiz.answered) { timerBar().classList.remove('hidden'); markAnswer(quiz.picked); }
+    else startQuestionTimer(QUIZ_SECONDS);
   }
 
   function answer(i) {
     if (quiz.answered) return;
-    stopQuizTimer();
-    quiz.answered = true; quiz.picked = i;
     const q = quiz.questions[quiz.index];
-    if (i === q.answer) quiz.score++; else quiz.wrong.push(q);
-    reportAnswer(q.qid, i === q.answer);
+    quiz.picked = i;
+    settle(i === q.answer);
     markAnswer(i);
     $('#next-q').disabled = false;
   }
@@ -512,11 +555,123 @@
       if (idx === q.answer) b.classList.add('right');
       if (idx === i && i !== q.answer) b.classList.add('wrong');
     });
-    const fb = $('#feedback');
-    fb.textContent = i === q.answer ? 'Correct.' : i === -1 ? `Time's up. The answer is ${'ABCD'[q.answer]}.` : `Not quite. The answer is ${'ABCD'[q.answer]}.`;
-    fb.className = `feedback ${i === q.answer ? 'good' : 'bad'}`;
+    say('#feedback', i === q.answer ? 'Correct.' : i === -1 ? `Time's up. The answer is ${'ABCD'[q.answer]}.` : `Not quite. The answer is ${'ABCD'[q.answer]}.`, i === q.answer);
+    $('#explain').innerHTML = q.explain ? M.html(q.explain) : '';
     $('#quiz-score').textContent = `Score ${quiz.score}`;
-    updateQuizTimer();
+  }
+
+  // --- fill in the gaps ---
+  // A blank written inside a formula, like "$x^2 - ___ = 0$", is split so the input sits between two formulas.
+  function gapSegments(q) {
+    const text = q.text.replace(/\$([^$]*___[^$]*)\$/g, (m, inner) =>
+      inner.split('___').map((p) => (p.trim() ? `$${p.trim()}$` : '')).join('___'));
+    return text.split('___');
+  }
+
+  function renderGap(q, total, body) {
+    const parts = gapSegments(q);
+    const done = quiz.answered;
+    const typed = quiz.reveal?.inputs || [];
+    const marks = quiz.reveal?.marks || [];
+    body.innerHTML = `<div class="panel">
+      <span class="label">Fill in the gaps</span>
+      <p class="q-text gap-text">${parts.map((p, i) => M.html(p) + (i < parts.length - 1
+        ? `<input class="gap-input ${done ? (marks[i] ? 'right' : 'wrong') : ''}" data-gap="${i}" value="${esc(typed[i] || '')}" ${done ? 'disabled' : ''} autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Blank ${i + 1}">`
+        : '')).join('')}</p>
+      <p class="feedback" id="feedback"></p>
+      <div id="reveal"></div>
+      <button class="btn primary wide ${done ? 'hidden' : ''}" id="gap-check">Check</button>
+      <button class="btn primary wide ${done ? '' : 'hidden'}" id="next-q">${nextLabel(total)}</button>
+    </div>`;
+    $('#gap-check').addEventListener('click', () => checkGap(false));
+    $$('#quiz-body .gap-input').forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); checkGap(false); } }));
+    bindNext();
+    if (done) {
+      say('#feedback', quiz.reveal.correct ? 'Correct.' : 'Not quite.', quiz.reveal.correct);
+      $('#reveal').innerHTML = `<p class="muted small"><b>Answer${q.answers.length > 1 ? 's' : ''}:</b> ${q.answers.map((a) => M.answerHtml(a.split('|')[0])).join(' · ')}</p>${q.explain ? `<p class="explain">${M.html(q.explain)}</p>` : ''}`;
+      timerBar().classList.remove('hidden');
+    } else {
+      startQuestionTimer(GAP_SECONDS);
+      $('#quiz-body .gap-input')?.focus();
+    }
+  }
+
+  function checkGap(timedOut) {
+    if (quiz.answered) return;
+    const q = quiz.questions[quiz.index];
+    const inputs = $$('#quiz-body .gap-input').map((el) => el.value.trim());
+    if (!timedOut && inputs.some((v) => !v)) { say('#feedback', 'Fill in every blank first.', false); return; }
+    const marks = q.answers.map((ans, i) => M.gapMatches(inputs[i], ans));
+    const correct = marks.every(Boolean);
+    quiz.reveal = { inputs, marks, correct };
+    settle(correct);
+    renderGap(q, quiz.questions.length, $('#quiz-body'));
+  }
+
+  // --- solve it yourself ---
+  // With accepted answers the typed result is checked automatically; otherwise (or when the check does not match)
+  // the student compares with the solution and grades themselves.
+  function solutionHtml(q) {
+    const steps = (q.steps || []).length ? `<ol class="steps">${q.steps.map((s) => `<li>${M.html(s)}</li>`).join('')}</ol>` : '';
+    return `<div class="solution"><b>Solution:</b> ${M.answerHtml(q.answer)}${steps}${q.explain ? `<p class="explain">${M.html(q.explain)}</p>` : ''}</div>`;
+  }
+
+  function renderSolve(q, total, body) {
+    const done = quiz.answered;
+    const r = quiz.reveal;
+    const auto = Boolean(q.accept && q.accept.length);
+    const locked = done || Boolean(r);
+    body.innerHTML = `<div class="panel">
+      <span class="label">Solve it yourself</span>
+      <p class="q-text">${M.html(q.q)}</p>
+      ${auto
+        ? `<label class="field">Your answer<input id="solve-input" value="${esc(r?.input || '')}" ${locked ? 'disabled' : ''} autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. 2.5   or   2;3"></label>`
+        : '<p class="muted small">Work it out on paper, then check the solution.</p>'}
+      <p class="feedback" id="feedback"></p>
+      <div id="reveal"></div>
+      <div class="row" id="solve-actions"></div>
+      <button class="btn primary wide ${done ? '' : 'hidden'}" id="next-q">${nextLabel(total)}</button>
+    </div>`;
+    startQuestionTimer(0);
+    const actions = $('#solve-actions');
+
+    if (!r) {
+      actions.innerHTML = `${auto ? '<button class="btn primary grow" id="solve-check">Check answer</button>' : ''}<button class="btn grow" id="solve-show">Show solution</button>`;
+      $('#solve-show').addEventListener('click', () => {
+        quiz.reveal = { phase: 'self', input: ($('#solve-input')?.value || '').trim(), mismatch: false };
+        renderSolve(q, total, body);
+      });
+      $('#solve-check')?.addEventListener('click', () => solveCheck(q, total, body));
+      $('#solve-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); solveCheck(q, total, body); } });
+    } else if (!done) {
+      $('#reveal').innerHTML = solutionHtml(q);
+      if (r.mismatch) say('#feedback', 'That does not match the expected answer. Compare it with the solution.', false);
+      actions.innerHTML = `<button class="btn danger grow" id="solve-no">${r.mismatch ? 'I was wrong' : 'Not yet'}</button><button class="btn primary grow" id="solve-yes">${r.mismatch ? 'My answer is equivalent' : 'I got it'}</button>`;
+      $('#solve-yes').addEventListener('click', () => gradeSolve(true, q, total, body));
+      $('#solve-no').addEventListener('click', () => gradeSolve(false, q, total, body));
+    } else {
+      $('#reveal').innerHTML = solutionHtml(q);
+      say('#feedback', r.correct ? 'Correct.' : 'Not this time.', r.correct);
+    }
+    bindNext();
+  }
+
+  function solveCheck(q, total, body) {
+    const input = ($('#solve-input')?.value || '').trim();
+    if (!input) { say('#feedback', 'Type your answer first, or tap Show solution.', false); return; }
+    if (M.solveMatches(input, q.accept)) {
+      quiz.reveal = { phase: 'done', input, correct: true };
+      settle(true);
+    } else {
+      quiz.reveal = { phase: 'self', input, mismatch: true };
+    }
+    renderSolve(q, total, body);
+  }
+
+  function gradeSolve(ok, q, total, body) {
+    quiz.reveal = { ...(quiz.reveal || {}), phase: 'done', correct: ok };
+    settle(ok);
+    renderSolve(q, total, body);
   }
 
   // ---------- settings & backup ----------
@@ -696,6 +851,25 @@
             const options = shuffle([...shuffle(others).slice(0, 2), match]);
             quiz.push({ qid: row.id, subject, q: `Which explanation fits “${term}”?`, options, answer: options.indexOf(match), explain: tidy(pair.explain) });
           });
+        } else if (row.kind === 'gap') {
+          // Fill in the blanks: one "___" per blank in the text, one answer per blank.
+          const text = tidy(p.text);
+          const answers = Array.isArray(p.answers) ? p.answers.map((a) => tidy(String(a))) : [];
+          const blanks = (text.match(/___/g) || []).length;
+          if (text && blanks >= 1 && answers.length === blanks && answers.every(Boolean)) {
+            quiz.push({ qid: row.id, subject, type: 'gap', text, answers, explain: tidy(p.explain) });
+          }
+        } else if (row.kind === 'solve') {
+          // Solve it yourself: a task, the final answer, optional worked steps and optional auto-check spellings.
+          const question = tidy(p.question), answerText = tidy(p.answer);
+          if (question && answerText) {
+            quiz.push({
+              qid: row.id, subject, type: 'solve', q: question, answer: answerText,
+              steps: Array.isArray(p.steps) ? p.steps.map((s) => tidy(String(s))).filter(Boolean) : [],
+              accept: Array.isArray(p.accept) ? p.accept.map((s) => tidy(String(s))).filter(Boolean) : [],
+              explain: tidy(p.explain)
+            });
+          }
         }
       }
       remote.examList = exams.map((e) => ({
@@ -717,9 +891,19 @@
     sbCall('/rest/v1/rpc/record_exam_answer', { method: 'POST', body: { q_id: qid, was_right: correct } }).catch(() => { /* best effort, like the app */ });
   }
 
+  // Maths demo questions, shown with the demo content so the notation and question types can be tried without a test.
+  const MATH_DEMO = [
+    { subject: 'Maths', q: 'What is the derivative of $x^3$?', options: ['$3x^2$', '$x^2$', '$frac(x^4, 4)$'], answer: 0, explain: 'Power rule: the derivative of $x^n$ is $n*x^(n-1)$, so $x^3$ becomes $3x^2$.' },
+    { subject: 'Maths', type: 'gap', text: 'The solutions of $x^2 = 49$ are $x = 7$ and $x =$ ___.', answers: ['-7'], explain: 'Both $7^2$ and $(-7)^2$ equal 49.' },
+    { subject: 'Maths', type: 'gap', text: '$sqrt(81)$ = ___ and $2^5$ = ___.', answers: ['9', '32'], explain: 'Nine times nine is 81, and $2^5 = 2*2*2*2*2 = 32$.' },
+    { subject: 'Maths', type: 'solve', q: 'Solve $x^2 - 5x + 6 = 0$.', answer: '$x = 2$ or $x = 3$', accept: ['2;3'], steps: ['Factorise: $(x - 2)(x - 3) = 0$', 'A product is zero when one factor is zero: $x - 2 = 0$ or $x - 3 = 0$', 'So $x = 2$ or $x = 3$'], explain: 'Look for two numbers that multiply to 6 and add to 5.' },
+    { subject: 'Maths', type: 'solve', q: 'Work out $frac(3, 4) + frac(5, 8)$ and give the result as a fraction.', answer: '$frac(11, 8)$', accept: ['11/8', '1.375'], steps: ['Common denominator 8: $frac(3, 4) = frac(6, 8)$', 'Add: $frac(6, 8) + frac(5, 8) = frac(11, 8)$'], explain: 'Fractions can only be added once the denominators match.' },
+    { subject: 'Maths', type: 'solve', q: 'Show that $sqrt(50) = 5*sqrt(2)$.', answer: '$sqrt(50) = sqrt(25*2) = 5*sqrt(2)$', steps: ['Split 50 into $25*2$', '$sqrt(25*2) = sqrt(25)*sqrt(2)$', '$sqrt(25) = 5$, so the result is $5*sqrt(2)$'], explain: 'Pull perfect squares out of the root.' }
+  ];
+
   // Which content the Study and Quiz tabs use right now.
   function activeCards() { return remote.cards.length ? remote.cards : content.study; }
-  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : [...content.cycling, ...MATH_DEMO]; }
 
   function banner(id, kind, text, showSignIn = true) {
     const el = $(id);
@@ -744,7 +928,7 @@
     if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
     if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
     if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
-    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no quiz questions yet. Showing demo questions.');
     if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
     if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
     return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
@@ -965,26 +1149,7 @@
 
   window.kbApi.subjectColor = subjectColor;
 
-  // ---------- Server card (fixed presets only) ----------
-  // Each preset is a name the server recognises. The web app sends no free-form commands.
-  const SERVER_PRESETS = [
-    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
-    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
-    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
-  ];
-  function renderServerPresets() {
-    const box = $('#server-presets');
-    if (!box) return;
-    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
-  }
-  document.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-preset]');
-    if (!b) return;
-    const out = $('#server-output');
-    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
-    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
-  });
-  renderServerPresets();
+  // (The Admin → Server card is drawn and handled by server.js.)
 
   // ---------- start ----------
   try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
