@@ -231,6 +231,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .admin-msg { font-size: 13px; margin-top: 8px; min-height: 18px; }
 .admin-msg.ok { color: var(--ok); }
 .admin-msg.bad { color: var(--bad); }
+.kxko-notifications { margin: 14px 0 18px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg-2); }
+.kxko-notifications h3, #admin-kxko h3 { margin: 0 0 8px; font-size: 15px; }
+.kxko-tabs { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 4px; }
+.kxko-pane { min-height: 100px; }
+.kxko-feed { display: grid; gap: 8px; max-height: min(58vh, 640px); overflow-y: auto; }
+.kxko-record { display: grid; gap: 5px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow-wrap: anywhere; }
+.kxko-record.unread { border-color: var(--lime); }
+.kxko-record p { margin: 4px 0; white-space: pre-wrap; }
+.kxko-record pre { max-width: 100%; overflow: auto; white-space: pre-wrap; }
+.kxko-message.from-user { margin-left: clamp(12px, 8vw, 72px); }
+.kxko-message.from-kxko { margin-right: clamp(12px, 8vw, 72px); }
+.kxko-compose, .kxko-answer-form { display: grid; gap: 8px; margin-top: 14px; }
+.kxko-compose textarea, .kxko-answer-form textarea { width: 100%; min-height: 78px; resize: vertical; font: inherit; color: var(--text); background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.kxko-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* Timetable tab */
 .tt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -431,3 +445,4 @@ html[data-density="compact"] .split, html[data-density="compact"] .test-row { pa
 .work-canvas { display:block; width:100%; height:auto; aspect-ratio:1200/620; border:1px solid var(--line); border-radius:14px; background:#fff; touch-action:none; cursor:crosshair; }
 .whiteboard-tools { display:flex; flex-wrap:wrap; gap:8px; }
 .whiteboard-tools .on { border-color:var(--lime); color:var(--lime); background:var(--lime-soft); }
+
