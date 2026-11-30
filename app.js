@@ -600,11 +600,11 @@
     if (isChoice) {
       controls = voiceMode
         ? `<button class="btn small" id="quiz-listen" type="button">Read question aloud</button><button class="btn primary wide" id="quiz-speak-answer" type="button">Speak your answer</button><p class="muted small" id="voice-answer-status">Say A, B, C or D, or speak the answer text.</p>`
-        : `<div class="quiz-answer-options">${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${mathAnswer(o)}</span></button>`).join('')}</div><form id="quiz-text-answer" class="quiz-text-answer"><label class="field">Or type your answer<input id="quiz-answer-input" type="text" autocomplete="off" placeholder="Type an answer…" ${quiz.answered ? 'disabled' : ''}></label><button class="btn primary wide" type="submit" ${quiz.answered ? 'disabled' : ''}>Submit answer</button></form>`;
+        : `<div class="quiz-answer-options">${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${mathAnswer(o)}</span></button>`).join('')}</div><form id="quiz-text-answer" class="quiz-text-answer"><label class="field">Or type your answer<input id="quiz-answer-input" type="text" autocomplete="off" placeholder="Type an answer…" ${quiz.answered ? 'disabled' : ''}></label><button class="btn primary wide" id="quiz-submit-answer" type="button" ${quiz.answered ? 'disabled' : ''}>Submit answer</button></form>`;
     } else if (q.kind === 'gap') {
       const parts = q.q.split('___');
       const sentence = parts.map((part, i) => `${mathText(part, q.subject)}${i < parts.length - 1 ? `<input class="gap-input" data-gap-answer="${i}" aria-label="Blank ${i + 1}" autocomplete="off" ${quiz.answered ? 'disabled' : ''}>` : ''}`).join('');
-      controls = `<form id="quiz-gap-form" class="gap-form"><div class="gap-sentence">${sentence}</div><button class="btn primary wide" type="submit" ${quiz.answered ? 'disabled' : ''}>Check answers</button></form>`;
+      controls = `<form id="quiz-gap-form" class="gap-form"><div class="gap-sentence">${sentence}</div><button class="btn primary wide" id="quiz-submit-gap" type="button" ${quiz.answered ? 'disabled' : ''}>Check answers</button></form>`;
     } else if (q.kind === 'solve') {
       controls = `<form id="quiz-solve-form" class="solve-form">
         <label class="field">Your final answer<input id="solve-final-answer" type="text" autocomplete="off" placeholder="e.g. x₁ = −2, x₂ = 3" ${quiz.answered ? 'disabled' : ''}></label>
@@ -613,7 +613,7 @@
           <canvas id="work-canvas" class="work-canvas" width="1200" height="620" aria-label="Maths working whiteboard"></canvas>
           <div class="whiteboard-tools"><button class="btn small on" id="board-pen" type="button">Pen</button><button class="btn small" id="board-eraser" type="button">Eraser</button><button class="btn small" id="board-clear" type="button">Clear</button></div>
         </div>
-        <button class="btn primary wide" type="submit" ${quiz.answered ? 'disabled' : ''}>Check my working</button>
+        <button class="btn primary wide" id="quiz-submit-solve" type="button" ${quiz.answered ? 'disabled' : ''}>Check my working</button>
       </form>`;
     }
     body.innerHTML = `<div class="panel">
@@ -625,11 +625,12 @@
     if (isChoice && voiceMode) { $('#quiz-listen')?.addEventListener('click', () => readQuizQuestion(q)); $('#quiz-speak-answer')?.addEventListener('click', () => listenForQuizAnswer(q)); }
     else if (isChoice) {
       $('#quiz-body .opt').forEach((b) => { b.onclick = () => answer(Number(b.dataset.i)); });
-      $('#quiz-text-answer')?.addEventListener('submit', (event) => { event.preventDefault(); submitTypedAnswer($('#quiz-answer-input')?.value || ''); });
+      const submit = $('#quiz-submit-answer'); if (submit) submit.onclick = () => submitTypedAnswer($('#quiz-answer-input')?.value || '');
+      $('#quiz-answer-input')?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); submitTypedAnswer(event.currentTarget.value); } });
       $('#quiz-answer-input')?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); submitTypedAnswer(event.currentTarget.value); } });
     }
-    else if (q.kind === 'gap') $('#quiz-gap-form')?.addEventListener('submit', (event) => { event.preventDefault(); submitGapAnswer(q); });
-    else if (q.kind === 'solve') { setupWorkBoard(); $('#quiz-solve-form')?.addEventListener('submit', (event) => { event.preventDefault(); submitSolveAnswer(q); }); }
+    else if (q.kind === 'gap') { const submit = $('#quiz-submit-gap'); if (submit) submit.onclick = () => submitGapAnswer(q); }
+    else if (q.kind === 'solve') { setupWorkBoard(); const submit = $('#quiz-submit-solve'); if (submit) submit.onclick = () => submitSolveAnswer(q); }
     const nextButton = $('#next-q');
     if (nextButton) nextButton.onclick = () => { if (!quiz.answered) return; quiz.index++; quiz.answered = false; quiz.picked = null; quiz.feedback = ''; quiz.listening = false; renderQuiz(); };
     $('#leave-test').addEventListener('click', () => { quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [], subject: null }; renderQuiz(); });
