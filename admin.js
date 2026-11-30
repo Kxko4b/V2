@@ -37,11 +37,64 @@
 
   function refresh() { if (isAdmin()) load(active); }
 
-  // Kxko's phone communication uses the existing signed-in owner session and
-  // owner-only Supabase policies. No browser/desktop notification channel is used.
+  // Kxko communication uses the signed-in owner session and owner-only RLS.
+  // Desktop alerts are opt-in and only fire for notifications created after this
+  // page first loads them; old unread items are not replayed as new alerts.
   let kxkoPane = 'conversation';
   let conversationId = null;
   let refreshTimer = null;
+  let knownKxkoNotificationIds = null;
+
+  function updateKxkoAlertControls() {
+    const button = $('#kxko-alerts-enable');
+    const status = $('#kxko-alerts-status');
+    if (!button || !status) return;
+    if (!('Notification' in window)) {
+      button.disabled = true;
+      button.textContent = 'Desktop alerts unavailable';
+      status.textContent = 'This browser does not support desktop notifications.';
+    } else if (Notification.permission === 'granted') {
+      button.disabled = true;
+      button.textContent = 'Desktop alerts enabled';
+      status.textContent = 'New Kxko alerts can appear while this page is open.';
+    } else if (Notification.permission === 'denied') {
+      button.disabled = true;
+      button.textContent = 'Desktop alerts blocked';
+      status.textContent = 'Allow notifications for this site in your browser settings.';
+    } else {
+      button.disabled = false;
+      button.textContent = 'Enable desktop alerts';
+      status.textContent = 'Optional: allow system alerts when Kxko reports a problem.';
+    }
+  }
+
+  function showKxkoDesktopAlert(row) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+      const alert = new Notification(row.title || 'Kxko needs attention', {
+        body: row.body || 'Open Kxko-brief to review the latest update.',
+        icon: './icon.svg',
+        tag: 'kxko-' + String(row.id),
+      });
+      alert.onclick = () => {
+        window.focus();
+        alert.close();
+      };
+    } catch (error) {
+      console.warn('Could not display Kxko desktop alert:', error);
+    }
+  }
+
+  const alertButton = $('#kxko-alerts-enable');
+  alertButton?.addEventListener('click', async () => {
+    if (!('Notification' in window)) return updateKxkoAlertControls();
+    try {
+      if (Notification.permission === 'default') await Notification.requestPermission();
+    } finally {
+      updateKxkoAlertControls();
+    }
+  });
+  updateKxkoAlertControls();
   document.querySelectorAll('[data-kxko-tab]').forEach((button) => button.addEventListener('click', () => {
     kxkoPane = button.dataset.kxkoTab;
     document.querySelectorAll('[data-kxko-tab]').forEach((item) => item.classList.toggle('on', item === button));
@@ -63,6 +116,16 @@
     const box = $('#kxko-notifications');
     try {
       const rows = await api().call('/rest/v1/kxko_notifications?select=id,kind,title,body,created_at,read_at&order=created_at.desc&limit=30');
+      const currentIds = new Set(rows.map((row) => String(row.id)));
+      if (knownKxkoNotificationIds === null) {
+        knownKxkoNotificationIds = currentIds;
+      } else {
+        const fresh = rows.filter((row) => !knownKxkoNotificationIds.has(String(row.id)) && !row.read_at);
+        if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+          fresh.slice().reverse().forEach(showKxkoDesktopAlert);
+        }
+        knownKxkoNotificationIds = currentIds;
+      }
       box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record ${row.read_at ? '' : 'unread'}"><strong>${esc(row.title)}</strong><span class="muted small">${esc(row.kind)} · ${fmt(row.created_at)}</span><p>${esc(row.body)}</p>${row.read_at ? '' : `<button class="btn small" data-kxko-read="${esc(row.id)}">Mark read</button>`}</article>`).join('') : '<p>No notifications.</p>';
       if (rows.some((row) => !row.read_at)) $('#kxko-notification-count')?.classList.remove('hidden');
     } catch (err) { box.textContent = `Could not load notifications: ${err.message}`; }
@@ -157,7 +220,12 @@
   });
   window.addEventListener('online', flushQueuedMessages);
   if (refreshTimer) clearInterval(refreshTimer);
-  refreshTimer = setInterval(() => { if (isAdmin() && active === 'kxko' && !document.hidden) loadKxko(); }, 30000);
+  // Keep polling while the Kxko panel is selected, including a background tab.
+  // Browser throttling still applies; this is not a substitute for server push.
+  refreshTimer = setInterval(() => { if (isAdmin() && active === 'kxko') loadKxko(); }, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && isAdmin() && active === 'kxko') loadKxko();
+  });
 
   // Edit blocks: a hidden form under each item, opened by its Edit button.
   const editBlock = (id, body) => `<div class="admin-edit hidden" data-edit-block="${esc(id)}">${body}</div>`;
