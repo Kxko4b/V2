@@ -755,31 +755,19 @@
     throw new Error('AI is still generating questions. Reload the quiz in a moment.');
   }
 
-  async function loadLive(force = false) {
-    if (!SB.url || !SB.key) { remote.status = 'not-configured'; return; }
-    if (!sbSignedIn()) { remote.status = 'signed-out'; remote.cards = []; remote.quiz = []; remote.examList = []; return; }
+  let quizGenerationRunning = false;
+
+  async function loadLive(force = false, generateMissing = true) {
+    if (!SB.url || !SB.key) { remote.status = 'not-configured'; renderStudy(); renderQuiz(); renderUpcoming(); return; }
+    if (!sbSignedIn()) { remote.status = 'signed-out'; remote.cards = []; remote.quiz = []; remote.examList = []; renderStudy(); renderQuiz(); renderUpcoming(); return; }
     if (liveLoaded && !force) return;
     remote.status = 'loading';
+    renderUpcoming();
     try {
-      // Keep past exams available for revision instead of silently dropping them after exam day.
-      let exams = await sbCall('/rest/v1/exams?select=id,subject,exam_date,topics,round,quiz_state,quiz_message&order=exam_date.asc');
-      // Generate quiz-ready rows from saved topic content. Maths needs choice rows because the quiz
-      // UI cannot use the solve/gap formats. Retry generation when it has fewer than three choices.
-      for (const exam of exams) {
-        const topics = tidy(exam.topics);
-        if (!topics) continue;
-        const existing = await sbCall(`/rest/v1/exam_questions?select=id,kind&exam_id=eq.${exam.id}`);
-        const usable = existing.filter((r) => ['choice', 'cover', 'match'].includes(r.kind)).length;
-        const choices = existing.filter((r) => r.kind === 'choice').length;
-        const isMath = /math|mathe/i.test(tidy(exam.subject));
-        if (usable === 0 || (isMath && choices < 3)) await generateQuizFromTopics(exam.id);
-      }
-      // Reload after asynchronous generation has completed.
-      exams = await sbCall('/rest/v1/exams?select=id,subject,exam_date,topics,round&order=exam_date.asc');
-      remote.exams = exams.length;
+      // Load and display the exams first. AI generation must never block the test list.
+      const exams = await sbCall('/rest/v1/exams?select=id,subject,exam_date,topics,round,quiz_state,quiz_message&order=exam_date.asc');
       const subjectOf = Object.fromEntries(exams.map((e) => [e.id, tidy(e.subject) || 'Test']));
       const rows = exams.length ? await sbCall(`/rest/v1/exam_questions?select=id,exam_id,kind,payload,right_count,wrong_count&exam_id=in.(${exams.map((e) => e.id).join(',')})`) : [];
-
       const cards = [], quiz = [];
       for (const row of rows) {
         const p = row.payload || {};
@@ -806,6 +794,7 @@
           });
         }
       }
+      remote.exams = exams.length;
       remote.examList = exams.map((e) => ({
         id: e.id, subject: tidy(e.subject) || 'Test', date: e.exam_date, round: e.round, topics: tidy(e.topics),
         count: rows.filter((r) => r.exam_id === e.id && ['choice', 'cover', 'match'].includes(r.kind)).length
@@ -813,11 +802,38 @@
       remote.cards = cards; remote.quiz = quiz;
       remote.status = exams.length ? (quiz.length || cards.length ? 'live' : 'no-questions') : 'no-exams';
       remote.error = '';
+      liveLoaded = true;
+      renderStudy(); renderQuiz(); renderSettings(); renderUpcoming();
+
+      // Generate missing questions in the background after the exam list is already visible.
+      if (generateMissing && !quizGenerationRunning) {
+        quizGenerationRunning = true;
+        (async () => {
+          let generatedAny = false;
+          try {
+            for (const exam of exams) {
+              const topics = tidy(exam.topics);
+              if (!topics) continue;
+              const existing = await sbCall(`/rest/v1/exam_questions?select=id,kind&exam_id=eq.${exam.id}`);
+              const usable = existing.filter((r) => ['choice', 'cover', 'match'].includes(r.kind)).length;
+              const choices = existing.filter((r) => r.kind === 'choice').length;
+              const isMath = /math|mathe/i.test(tidy(exam.subject));
+              if (usable === 0 || (isMath && choices < 3)) {
+                try { await generateQuizFromTopics(exam.id); generatedAny = true; }
+                catch (generationError) { console.warn('Kxko: quiz generation', exam.subject, generationError); }
+              }
+            }
+            if (generatedAny) { liveLoaded = false; await loadLive(true, false); }
+          } finally {
+            quizGenerationRunning = false;
+          }
+        })().catch((err) => console.error('Kxko: background quiz generation', err));
+      }
     } catch (err) {
       remote.status = 'error'; remote.error = err.message; remote.cards = []; remote.quiz = []; remote.examList = [];
+      liveLoaded = true;
+      renderStudy(); renderQuiz(); renderSettings(); renderUpcoming();
     }
-    liveLoaded = true;
-    renderStudy(); renderQuiz(); renderSettings(); renderUpcoming();
   }
 
   function reportAnswer(qid, correct) {
