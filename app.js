@@ -557,13 +557,15 @@
     const result = [];
     const interval = Math.max(1, Math.ceil(questions.length / (needed + 1)));
     let added = 0;
+    const addPractice = () => {
+      result.push({ ...practice[added], q: 'Whiteboard-Übung: ' + practice[added].q, kind: 'solve', subject, qid: null, examId });
+      added++;
+    };
     questions.forEach((question, index) => {
       result.push(question);
-      if (added < needed && ((index + 1) % interval === 0 || index === questions.length - 1)) {
-        result.push({ ...practice[added], q: 'Whiteboard-Übung: ' + practice[added].q, kind: 'solve', subject, qid: null, examId });
-        added++;
-      }
+      if (added < needed && ((index + 1) % interval === 0 || index === questions.length - 1)) addPractice();
     });
+    while (added < needed) addPractice();
     return result;
   }
 
