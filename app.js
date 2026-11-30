@@ -7,7 +7,7 @@
   const MAX_ACCURACY_M = 25, MIN_STEP_M = 2, MIN_CLIMB_M = 0.8;
   const STOP_SPEED_MPS = 0.8, STOP_AFTER_SEC = 8;
   const MAX_BOX = 5, QUIZ_SECONDS = 30;
-  const K = { rides: 'kb4.rides', study: 'kb4.study', settings: 'kb4.settings' };
+  const K = { rides: 'kb4.rides', study: 'kb4.study', settings: 'kb4.settings', stats: 'kb4.studyStats' };
 
   // Old tab names still work (bookmarks, saved defaults). Each maps to a main tab plus a sub-section.
   const ALIASES = { quiz: ['study', 'quiz'], ride: ['rides', 'record'], today: ['planner', 'today'], timetable: ['planner', 'school'] };
@@ -394,6 +394,44 @@
     }
   });
 
+  // ---------- study statistics (ported from the Android StudyHub) ----------
+  const getStats = () => read(K.stats, { days: {}, goal: 10, totalAnswers: 0, totalCorrect: 0, sessions: 0, perfectSessions: 0 });
+  function statsDayKey(date) { return dayKey(date.getTime()); }
+  function recordStudyAnswer(correct) {
+    const s = getStats(), key = dayKey(Date.now()), day = s.days[key] || { answers: 0, correct: 0 };
+    day.answers++; if (correct) day.correct++;
+    s.days[key] = day; s.totalAnswers++; if (correct) s.totalCorrect++;
+    const oldKeys = Object.keys(s.days).sort(); if (oldKeys.length > 400) oldKeys.slice(0, oldKeys.length - 400).forEach((k) => delete s.days[k]);
+    write(K.stats, s); renderStudyStats();
+  }
+  function recordStudySession(answered, correct) {
+    if (!answered) return;
+    const s = getStats(); s.sessions = (s.sessions || 0) + 1;
+    if (answered >= 3 && answered === correct) s.perfectSessions = (s.perfectSessions || 0) + 1;
+    write(K.stats, s); renderStudyStats();
+  }
+  function studyStreak(s, best = false) {
+    const studied = new Set(Object.keys(s.days).filter((k) => (s.days[k]?.answers || 0) > 0));
+    const today = new Date(), todayKey = dayKey(today.getTime());
+    let current = 0, cursor = new Date(today); cursor.setHours(0,0,0,0);
+    if (!studied.has(todayKey)) cursor.setDate(cursor.getDate() - 1);
+    while (studied.has(dayKey(cursor.getTime()))) { current++; cursor.setDate(cursor.getDate() - 1); }
+    if (!best) return current;
+    let longest = 0, run = 0, previous = null;
+    for (const k of [...studied].sort()) { const d = new Date(k + 'T00:00:00'); if (previous) { const delta = (d - previous) / 86400000; run = delta === 1 ? run + 1 : 1; } else run = 1; longest = Math.max(longest, run); previous = d; }
+    return longest;
+  }
+  function renderStudyStats() {
+    const s = getStats(), today = s.days[dayKey(Date.now())] || { answers: 0, correct: 0 }, goal = Math.max(1, Number(s.goal) || 10);
+    const set = (id, value) => { const el = $(id); if (el) el.textContent = value; };
+    set('#study-streak', String(studyStreak(s))); set('#study-today', String(today.answers)); set('#study-total', String(s.totalAnswers || 0));
+    set('#study-accuracy', `${s.totalAnswers ? Math.round((s.totalCorrect || 0) / s.totalAnswers * 100) : 0}% accuracy`);
+    set('#study-goal-label', `${today.answers} / ${goal}`);
+    const bar = $('#study-goal-bar'); if (bar) bar.style.width = `${Math.min(100, today.answers / goal * 100)}%`;
+    const buttons = $('#study-goal-buttons'); if (buttons) buttons.innerHTML = [5,10,15,20].map((n) => `<button class="filter ${n === goal ? 'on' : ''}" data-study-goal="${n}">${n}/day</button>`).join('');
+    const week = $('#study-week'); if (week) { const days = []; for (let i=6;i>=0;i--) { const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-i); const key=dayKey(d.getTime()); days.push({ label:d.toLocaleDateString(undefined,{weekday:'short'}), count:s.days[key]?.answers||0 }); } const max=Math.max(1,...days.map(d=>d.count)); week.innerHTML=days.map(d=>`<div class="study-day"><span>${esc(d.label)}</span><div class="study-day-track"><i style="width:${Math.max(d.count ? 4 : 0, d.count/max*100)}%"></i></div><b>${d.count}</b></div>`).join(''); }
+  }
+  $('#study-goal-buttons')?.addEventListener('click', (e) => { const b=e.target.closest('[data-study-goal]'); if(!b) return; const s=getStats(); s.goal=Number(b.dataset.studyGoal); write(K.stats,s); renderStudyStats(); });
   // ---------- study ----------
   let studyCard = null, studyTopic = 'All';
   const getBoxes = () => read(K.study, {});
@@ -402,7 +440,7 @@
   const deck = () => activeCards().filter((c) => studyTopic === 'All' || c.topic === studyTopic);
 
   function renderStudy() {
-    studyBanner();
+    studyBanner(); renderStudyStats();
     const b = getBoxes(), cards = deck();
     const mastered = cards.filter((c) => boxOf(b, c.id) >= MAX_BOX).length;
     $('#study-progress-label').textContent = `${mastered} of ${cards.length} mastered`;
@@ -430,7 +468,7 @@
   function grade(gotIt) {
     const b = getBoxes();
     b[studyCard.id] = gotIt ? Math.min(MAX_BOX, boxOf(b, studyCard.id) + 1) : 1;
-    write(K.study, b); renderStudy();
+    write(K.study, b); recordStudyAnswer(gotIt); renderStudy();
   }
   $('#study-filters').addEventListener('click', (e) => { const t = e.target.closest('[data-topic]'); if (t) { studyTopic = t.dataset.topic; renderStudy(); } });
   $('#flash').addEventListener('click', () => studyCard && flip());
@@ -471,6 +509,7 @@
 
     if (quiz.index >= total) {
       stopQuizTimer(); $('#quiz-timer').style.width = '0%';
+      if (!quiz.statsSessionLogged) { recordStudySession(quiz.index, quiz.score); quiz.statsSessionLogged = true; }
       const pct = Math.round(quiz.score / total * 100);
       body.innerHTML = `<div class="panel done"><span class="label">Result</span><div class="score-big">${quiz.score}/${total}</div>
         <p class="muted">${pct >= 80 ? 'Strong round.' : pct >= 50 ? 'Solid. Review the misses.' : 'Keep going, repetition works.'}</p>
@@ -500,6 +539,7 @@
     quiz.answered = true; quiz.picked = i;
     const q = quiz.questions[quiz.index];
     if (i === q.answer) quiz.score++; else quiz.wrong.push(q);
+    recordStudyAnswer(i === q.answer);
     reportAnswer(q.qid, i === q.answer);
     markAnswer(i);
     $('#next-q').disabled = false;
@@ -567,21 +607,21 @@
   $('#set-autopause').addEventListener('change', (e) => saveSettings({ autoPause: e.target.checked }));
 
   $('#export-btn').addEventListener('click', () => {
-    download(`kxko-brief-backup-${dayKey(Date.now())}.json`, JSON.stringify({ app: 'kxko-brief', version: 5, exportedAt: new Date().toISOString(), settings: settings(), rides: rides(), study: getBoxes() }, null, 2), 'application/json');
+    download(`kxko-brief-backup-${dayKey(Date.now())}.json`, JSON.stringify({ app: 'kxko-brief', version: 6, exportedAt: new Date().toISOString(), settings: settings(), rides: rides(), study: getBoxes(), studyStats: getStats() }, null, 2), 'application/json');
   });
   $('#import-file').addEventListener('change', async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try {
       const data = JSON.parse(await f.text());
       if (data.app !== 'kxko-brief' || !Array.isArray(data.rides)) throw new Error('not a Kxko Brief backup');
-      saveRides(data.rides); if (data.study) write(K.study, data.study); if (data.settings) write(K.settings, data.settings);
+      saveRides(data.rides); if (data.study) write(K.study, data.study); if (data.studyStats) write(K.stats, data.studyStats); if (data.settings) write(K.settings, data.settings);
       applyTheme(); renderSettings(); alert(`Imported ${data.rides.length} rides.`);
     } catch (err) { alert(`Import failed: ${err.message}`); }
     e.target.value = '';
   });
   $('#wipe-btn').addEventListener('click', () => {
     if (!confirm('Erase all rides, study progress and settings on this device?')) return;
-    [K.rides, K.study, K.settings].forEach((k) => localStorage.removeItem(k));
+    [K.rides, K.study, K.stats, K.settings].forEach((k) => localStorage.removeItem(k));
     applyTheme(); renderSettings(); renderDashboard();
   });
 
