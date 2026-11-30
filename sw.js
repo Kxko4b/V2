@@ -1,7 +1,7 @@
 /* Offline support. Network first: a fresh copy is used whenever the phone is online,
    and the cache is only the fallback. A missing file never stops the service worker from installing. */
-const CACHE = 'kb5-v19';
-const SHELL = ['./', './index.html', './styles.css', './ui-cleanup.css', './app.js', './math.js', './server.js', './live.js',
+const CACHE = 'kb5-v20';
+const SHELL = ['./', './index.html', './styles.css', './ui-cleanup.css', './app.js?v=kb5-v20', './math.js', './server.js', './live.js',
   './data/config.js', './data/content.js', './admin.js', './timetable.js', './today.js', './briefing.js',
   './manifest.json', './icon.svg'];
 
@@ -19,7 +19,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request).then((res) => {
+    fetch(e.request, { cache: 'no-store' }).then((res) => {
       if (res.ok) {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
