@@ -274,7 +274,11 @@
       <div id="admin-kxko" class="hidden">
         <div class="panel">
           <div class="head"><div><h2>Kxko communication</h2><small class="muted">Shared with the Kxko Android app</small></div><div class="row"><button class="btn small danger" id="kxko-stop">Not today</button><button class="btn small" id="kxko-refresh">Refresh</button></div></div>
-          <div class="kxko-notifications"><h3>Notifications</h3><div id="kxko-notifications" class="muted small">Loading…</div></div>
+          <div class="kxko-notifications">
+            <div class="head"><h3>Notifications</h3><div class="row"><button class="btn small" id="kxko-alerts-enable" type="button">Enable desktop alerts</button></div></div>
+            <p class="muted small" id="kxko-alerts-status" aria-live="polite">Optional system notifications for new Kxko alerts.</p>
+            <div id="kxko-notifications" class="muted small">Loading…</div>
+          </div>
           <div class="admin-tabs kxko-tabs" role="tablist">
             <button class="filter on" data-kxko-tab="conversation">Conversation</button>
             <button class="filter" data-kxko-tab="thoughts">Thoughts</button>
