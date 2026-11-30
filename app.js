@@ -673,7 +673,7 @@
     ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 7; ctx.strokeStyle = '#202020';
     const point = (event) => { const rect = canvas.getBoundingClientRect(); return { x: (event.clientX - rect.left) * canvas.width / rect.width, y: (event.clientY - rect.top) * canvas.height / rect.height }; };
     canvas.addEventListener('pointerdown', (event) => { event.preventDefault(); canvas.setPointerCapture(event.pointerId); workBoard.drawing = true; const p = point(event); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + .1, p.y + .1); ctx.stroke(); if (workBoard.tool === 'pen') workBoard.hasInk = true; });
-    canvas.addEventListener('pointermove', (event) => { if (!workBoard.drawing) return; event.preventDefault(); const p = point(event); ctx.globalCompositeOperation = workBoard.tool === 'eraser' ? 'destination-out' : 'source-over'; ctx.lineWidth = workBoard.tool === 'eraser' ? 34 : 7; ctx.strokeStyle = '#202020'; ctx.lineTo(p.x, p.y); ctx.stroke(); });
+    canvas.addEventListener('pointermove', (event) => { if (!workBoard.drawing) return; event.preventDefault(); const p = point(event); ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = workBoard.tool === 'eraser' ? 34 : 7; ctx.strokeStyle = workBoard.tool === 'eraser' ? '#fff' : '#202020'; ctx.lineTo(p.x, p.y); ctx.stroke(); });
     const stop = () => { workBoard.drawing = false; ctx.globalCompositeOperation = 'source-over'; };
     canvas.addEventListener('pointerup', stop); canvas.addEventListener('pointercancel', stop); canvas.addEventListener('lostpointercapture', stop);
     $('#board-pen').addEventListener('click', () => { workBoard.tool = 'pen'; $('#board-pen').classList.add('on'); $('#board-eraser').classList.remove('on'); });
@@ -922,8 +922,9 @@
         const existing = await sbCall(`/rest/v1/exam_questions?select=id,kind&exam_id=eq.${exam.id}`);
         const usable = existing.filter((r) => ['choice', 'cover', 'match', 'gap', 'solve'].includes(r.kind)).length;
         const choices = existing.filter((r) => r.kind === 'choice').length;
+        const hasWrittenTasks = existing.some((r) => ['gap', 'solve'].includes(r.kind));
         const isMath = /math|mathe/i.test(tidy(exam.subject));
-        if (usable === 0 || (isMath && choices < 3)) await generateQuizFromTopics(exam.id);
+        if (usable === 0 || (isMath && choices < 3 && !hasWrittenTasks)) await generateQuizFromTopics(exam.id);
       }
       // Reload after asynchronous generation has completed.
       exams = await sbCall('/rest/v1/exams?select=id,subject,exam_date,topics,round&order=exam_date.asc');
