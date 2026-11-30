@@ -118,7 +118,7 @@ Deno.serve(async (req) => {
           { type: "text", text: JSON.stringify({ subject, question, typed_final_answer: answer, reference_solution: reference }) },
           { type: "image_url", image_url: { url: imageData } }
         ]
-      }, { model: "openrouter/free", fallbackModel: "openrouter/free", maxTokens: 1600, timeoutMs: 60000 });
+      }, { model: "nvidia/nemotron-3.5-super-vl:free", fallbackModel: "openrouter/free", maxTokens: 1600, timeoutMs: 60000 });
       const rawPoints = Number(checked?.points);
       const points = Number.isFinite(rawPoints) ? Math.max(0, Math.min(1, Math.round(rawPoints * 4) / 4)) : 0;
       const feedback = String(checked?.feedback ?? "I could not read enough of the working to mark it reliably.").slice(0, 700);
