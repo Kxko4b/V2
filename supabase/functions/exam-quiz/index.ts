@@ -103,10 +103,13 @@ Deno.serve(async (req) => {
       const answer = String(body?.answer ?? "").slice(0, 500);
       const subject = String(body?.subject ?? exam.subject ?? "").slice(0, 100);
       if (!question || !reference) return json({ success: false, error: "The question or reference solution is missing." }, 400);
-      const checked = await askModel(apiKey, {
+      let checked;
+      try {
+        checked = await askModel(apiKey, {
         system: [
           "You are a careful, encouraging maths and science teacher checking a student's handwritten working for a school test.",
           "Read the attached whiteboard image. It contains the student's own working. Also consider the student's typed final answer if supplied.",
+          "Be brief: return only the requested JSON, with concise feedback and one short next hint.",
           "Compare the method and result with the reference solution. Award partial credit for correct steps even if the final answer is wrong.",
           "If an error appears, identify the first incorrect line or step visible in the image, explain exactly what is wrong there, and show the corrected next step before giving any final-answer hint.",
           "Do not assume unreadable writing. If a symbol or step is unclear, say exactly what you could not read and ask the student to rewrite that part.",
@@ -119,7 +122,12 @@ Deno.serve(async (req) => {
           { type: "text", text: JSON.stringify({ subject, question, typed_final_answer: answer, reference_solution: reference }) },
           { type: "image_url", image_url: { url: imageData } }
         ]
-      }, { model: "nvidia/nemotron-3.5-super-vl:free", fallbackModel: "openrouter/free", maxTokens: 1600, timeoutMs: 60000 });
+      }, { model: "nvidia/nemotron-3.5-super-vl:free", fallbackModel: "openrouter/free", maxTokens: 4096, timeoutMs: 60000 });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        console.error("EXAM QUIZ IMAGE GRADING FAILED:", detail);
+        return json({ success: false, error: "The AI checker could not finish reading the image. Please try again." }, 503);
+      }
       const rawPoints = Number(checked?.points);
       const points = Number.isFinite(rawPoints) ? Math.max(0, Math.min(1, Math.round(rawPoints * 4) / 4)) : 0;
       const feedback = String(checked?.feedback ?? "I could not read enough of the working to mark it reliably.").slice(0, 700);
