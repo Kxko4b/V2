@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="study_hub"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_study_short"
+        android:shortcutLongLabel="@string/shortcut_study_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.kxko.dailybriefing"
+            android:targetClass="com.kxko.dailybriefing.StudyHubActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="cycling_quiz"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_quiz_short"
+        android:shortcutLongLabel="@string/shortcut_quiz_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.kxko.dailybriefing"
+            android:targetClass="com.kxko.dailybriefing.CyclingQuizActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="cycling_tracker"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_cycling_short"
+        android:shortcutLongLabel="@string/shortcut_cycling_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.kxko.dailybriefing"
+            android:targetClass="com.kxko.dailybriefing.CyclingTrackerActivity" />
+    </shortcut>
+</shortcuts>
