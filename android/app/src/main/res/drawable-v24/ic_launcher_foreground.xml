@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- A clean, bold K inspired by the mark used on the Kxko website. -->
+    <path
+        android:fillColor="#EEE9DF"
+        android:pathData="M32,25 H46 V46 L68,25 H85 L58,52 L86,83 H68 L46,59 V83 H32 Z" />
+</vector>
