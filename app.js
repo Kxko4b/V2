@@ -6,8 +6,8 @@
   const DAY = 86_400_000;
   const MAX_ACCURACY_M = 25, MIN_STEP_M = 2, MIN_CLIMB_M = 0.8;
   const STOP_SPEED_MPS = 0.8, STOP_AFTER_SEC = 8;
-  const MAX_BOX = 5, QUIZ_SECONDS = 15, GAP_SECONDS = 40;
-  const K = { rides: 'kb4.rides', study: 'kb4.study', settings: 'kb4.settings' };
+  const MAX_BOX = 5, QUIZ_SECONDS = 30, GAP_SECONDS = 40;
+  const K = { rides: 'kb4.rides', study: 'kb4.study', settings: 'kb4.settings', stats: 'kb4.studyStats' };
 
   // Old tab names still work (bookmarks, saved defaults). Each maps to a main tab plus a sub-section.
   const ALIASES = { quiz: ['study', 'quiz'], ride: ['rides', 'record'], today: ['planner', 'today'], timetable: ['planner', 'school'] };
@@ -19,7 +19,7 @@
   const pad = (n) => String(n).padStart(2, '0');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  // Maths notation ($x^2$, sqrt(), frac() ...) lives in math.js. If it failed to load, text is simply shown escaped.
+  // Maths notation is rendered by math.js; if unavailable, display safely escaped text.
   const M = window.KBMath || { html: esc, answerHtml: esc, gapMatches: () => false, solveMatches: () => false };
 
   const defaults = { goalKm: 100, units: 'km', autoPause: false, theme: 'system' };
@@ -397,6 +397,44 @@
     }
   });
 
+  // ---------- study statistics (ported from the Android StudyHub) ----------
+  const getStats = () => read(K.stats, { days: {}, goal: 10, totalAnswers: 0, totalCorrect: 0, sessions: 0, perfectSessions: 0 });
+  function statsDayKey(date) { return dayKey(date.getTime()); }
+  function recordStudyAnswer(correct) {
+    const s = getStats(), key = dayKey(Date.now()), day = s.days[key] || { answers: 0, correct: 0 };
+    day.answers++; if (correct) day.correct++;
+    s.days[key] = day; s.totalAnswers++; if (correct) s.totalCorrect++;
+    const oldKeys = Object.keys(s.days).sort(); if (oldKeys.length > 400) oldKeys.slice(0, oldKeys.length - 400).forEach((k) => delete s.days[k]);
+    write(K.stats, s); renderStudyStats();
+  }
+  function recordStudySession(answered, correct) {
+    if (!answered) return;
+    const s = getStats(); s.sessions = (s.sessions || 0) + 1;
+    if (answered >= 3 && answered === correct) s.perfectSessions = (s.perfectSessions || 0) + 1;
+    write(K.stats, s); renderStudyStats();
+  }
+  function studyStreak(s, best = false) {
+    const studied = new Set(Object.keys(s.days).filter((k) => (s.days[k]?.answers || 0) > 0));
+    const today = new Date(), todayKey = dayKey(today.getTime());
+    let current = 0, cursor = new Date(today); cursor.setHours(0,0,0,0);
+    if (!studied.has(todayKey)) cursor.setDate(cursor.getDate() - 1);
+    while (studied.has(dayKey(cursor.getTime()))) { current++; cursor.setDate(cursor.getDate() - 1); }
+    if (!best) return current;
+    let longest = 0, run = 0, previous = null;
+    for (const k of [...studied].sort()) { const d = new Date(k + 'T00:00:00'); if (previous) { const delta = (d - previous) / 86400000; run = delta === 1 ? run + 1 : 1; } else run = 1; longest = Math.max(longest, run); previous = d; }
+    return longest;
+  }
+  function renderStudyStats() {
+    const s = getStats(), today = s.days[dayKey(Date.now())] || { answers: 0, correct: 0 }, goal = Math.max(1, Number(s.goal) || 10);
+    const set = (id, value) => { const el = $(id); if (el) el.textContent = value; };
+    set('#study-streak', String(studyStreak(s))); set('#study-today', String(today.answers)); set('#study-total', String(s.totalAnswers || 0));
+    set('#study-accuracy', `${s.totalAnswers ? Math.round((s.totalCorrect || 0) / s.totalAnswers * 100) : 0}% accuracy`);
+    set('#study-goal-label', `${today.answers} / ${goal}`);
+    const bar = $('#study-goal-bar'); if (bar) bar.style.width = `${Math.min(100, today.answers / goal * 100)}%`;
+    const buttons = $('#study-goal-buttons'); if (buttons) buttons.innerHTML = [5,10,15,20].map((n) => `<button class="filter ${n === goal ? 'on' : ''}" data-study-goal="${n}">${n}/day</button>`).join('');
+    const week = $('#study-week'); if (week) { const days = []; for (let i=6;i>=0;i--) { const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-i); const key=dayKey(d.getTime()); days.push({ label:d.toLocaleDateString(undefined,{weekday:'short'}), count:s.days[key]?.answers||0 }); } const max=Math.max(1,...days.map(d=>d.count)); week.innerHTML=days.map(d=>`<div class="study-day"><span>${esc(d.label)}</span><div class="study-day-track"><i style="width:${Math.max(d.count ? 4 : 0, d.count/max*100)}%"></i></div><b>${d.count}</b></div>`).join(''); }
+  }
+  $('#study-goal-buttons')?.addEventListener('click', (e) => { const b=e.target.closest('[data-study-goal]'); if(!b) return; const s=getStats(); s.goal=Number(b.dataset.studyGoal); write(K.stats,s); renderStudyStats(); });
   // ---------- study ----------
   let studyCard = null, studyTopic = 'All';
   const getBoxes = () => read(K.study, {});
@@ -405,7 +443,7 @@
   const deck = () => activeCards().filter((c) => studyTopic === 'All' || c.topic === studyTopic);
 
   function renderStudy() {
-    studyBanner();
+    studyBanner(); renderStudyStats();
     const b = getBoxes(), cards = deck();
     const mastered = cards.filter((c) => boxOf(b, c.id) >= MAX_BOX).length;
     $('#study-progress-label').textContent = `${mastered} of ${cards.length} mastered`;
@@ -433,7 +471,7 @@
   function grade(gotIt) {
     const b = getBoxes();
     b[studyCard.id] = gotIt ? Math.min(MAX_BOX, boxOf(b, studyCard.id) + 1) : 1;
-    write(K.study, b); renderStudy();
+    write(K.study, b); recordStudyAnswer(gotIt); renderStudy();
   }
   $('#study-filters').addEventListener('click', (e) => { const t = e.target.closest('[data-topic]'); if (t) { studyTopic = t.dataset.topic; renderStudy(); } });
   $('#flash').addEventListener('click', () => studyCard && flip());
@@ -443,9 +481,45 @@
   $('#again-btn').addEventListener('click', () => grade(false));
   $('#reset-study').addEventListener('click', () => { const b = getBoxes(); deck().forEach((c) => delete b[c.id]); write(K.study, b); renderStudy(); });
 
+  // ---------- quiz voice playback (ported from the native Cycling Quiz) ----------
+  let quizAudio = null, quizAudioUrl = null;
+  function stopQuizVoice() {
+    if (quizAudio) { quizAudio.pause(); quizAudio.src = ''; quizAudio = null; }
+    if (quizAudioUrl) { URL.revokeObjectURL(quizAudioUrl); quizAudioUrl = null; }
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+  }
+  async function readQuizQuestion(q) {
+    const button = $('#quiz-listen'); if (!button) return;
+    stopQuizVoice(); stopQuizTimer(); button.disabled = true; button.textContent = 'Preparing voice…';
+    const spoken = `${q.q}. ${q.options.map((o, i) => `${'ABCD'[i] || i + 1}. ${o}`).join('. ')}`;
+    const lang = /english|englisch/i.test(q.subject || '') ? 'en-GB' : 'de-DE';
+    try {
+      const session = sbSession();
+      if (!session?.access_token) throw new Error('No signed-in session for server voice.');
+      const res = await fetch(`${SB.url}/functions/v1/quiz-voice`, { method: 'POST', headers: { apikey: SB.key, Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: spoken, lang }) });
+      if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.reason || data.error || `Voice server HTTP ${res.status}`); }
+      const blob = await res.blob(); quizAudioUrl = URL.createObjectURL(blob); quizAudio = new Audio(quizAudioUrl);
+      button.textContent = 'Playing…';
+      await quizAudio.play();
+      quizAudio.onended = () => { stopQuizVoice(); button.disabled = false; button.textContent = 'Listen again'; if (!quiz.answered) startQuestionTimer(); };
+    } catch (error) {
+      stopQuizVoice();
+      // If the server voice is unavailable, use the device's speech engine instead of blocking the quiz.
+      if ('speechSynthesis' in window) {
+        const utterance = new SpeechSynthesisUtterance(spoken); utterance.lang = lang;
+        button.textContent = 'Device voice…';
+        utterance.onend = () => { button.disabled = false; button.textContent = 'Listen again'; if (!quiz.answered) startQuestionTimer(); };
+        utterance.onerror = () => { button.disabled = false; button.textContent = 'Listen'; if (!quiz.answered) startQuestionTimer(); };
+        speechSynthesis.speak(utterance);
+      } else {
+        button.disabled = false; button.textContent = 'Listen'; $('#quiz-banner').textContent = `Voice unavailable: ${error.message}`; if (!quiz.answered) startQuestionTimer();
+      }
+    }
+  }
+
   // ---------- quiz: multiple choice, fill in the gaps, solve it yourself ----------
   // A question is one of: choice (default), { type: 'gap' } or { type: 'solve' }. Maths in the text is written $x^2$ (see math.js).
-  let quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [], reveal: null };
+  let quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [], reveal: null, statsSessionLogged: false };
   let qTimer = null, qLeft = 0, qTotal = QUIZ_SECONDS;
 
   const timerBar = () => $('#quiz-timer').parentElement;
@@ -453,7 +527,7 @@
   const say = (id, text, good) => { const el = $(id); if (el) { el.textContent = text; el.className = `feedback ${good ? 'good' : 'bad'}`; } };
 
   function startQuiz(questions = activeQuiz()) {
-    quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions, reveal: null };
+    quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions, reveal: null, statsSessionLogged: false };
     renderQuiz();
   }
 
@@ -485,6 +559,7 @@
     quiz.answered = true;
     const q = quiz.questions[quiz.index];
     if (correct) quiz.score++; else quiz.wrong.push(q);
+    recordStudyAnswer(correct);
     reportAnswer(q.qid, correct);
     $('#quiz-score').textContent = `Score ${quiz.score}`;
   }
@@ -507,6 +582,7 @@
 
     if (quiz.index >= total) {
       stopQuizTimer(); timerBar().classList.remove('hidden'); $('#quiz-timer').style.width = '0%';
+      if (!quiz.statsSessionLogged) { recordStudySession(quiz.index, quiz.score); quiz.statsSessionLogged = true; }
       const pct = Math.round(quiz.score / total * 100);
       body.innerHTML = `<div class="panel done"><span class="label">Result</span><div class="score-big">${quiz.score}/${total}</div>
         <p class="muted">${pct >= 80 ? 'Strong round.' : pct >= 50 ? 'Solid. Review the misses.' : 'Keep going, repetition works.'}</p>
@@ -528,12 +604,14 @@
   function renderChoice(q, total, body) {
     body.innerHTML = `<div class="panel">
       <p class="q-text">${M.html(q.q)}</p>
+      <button class="btn small" id="quiz-listen" type="button">Listen</button>
       <div>${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${M.html(o)}</span></button>`).join('')}</div>
       <p class="feedback" id="feedback"></p>
       <div class="explain" id="explain"></div>
       <button class="btn primary wide" id="next-q" ${quiz.answered ? '' : 'disabled'}>${nextLabel(total)}</button>
     </div>`;
-    $$('#quiz-body .opt').forEach((b) => b.addEventListener('click', () => answer(Number(b.dataset.i))));
+    $('#quiz-listen')?.addEventListener('click', () => readQuizQuestion(q));
+    $('#quiz-body .opt').forEach((b) => b.addEventListener('click', () => answer(Number(b.dataset.i))));
     bindNext();
     if (quiz.answered) { timerBar().classList.remove('hidden'); markAnswer(quiz.picked); }
     else startQuestionTimer(QUIZ_SECONDS);
@@ -722,21 +800,21 @@
   $('#set-autopause').addEventListener('change', (e) => saveSettings({ autoPause: e.target.checked }));
 
   $('#export-btn').addEventListener('click', () => {
-    download(`kxko-brief-backup-${dayKey(Date.now())}.json`, JSON.stringify({ app: 'kxko-brief', version: 5, exportedAt: new Date().toISOString(), settings: settings(), rides: rides(), study: getBoxes() }, null, 2), 'application/json');
+    download(`kxko-brief-backup-${dayKey(Date.now())}.json`, JSON.stringify({ app: 'kxko-brief', version: 6, exportedAt: new Date().toISOString(), settings: settings(), rides: rides(), study: getBoxes(), studyStats: getStats() }, null, 2), 'application/json');
   });
   $('#import-file').addEventListener('change', async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try {
       const data = JSON.parse(await f.text());
       if (data.app !== 'kxko-brief' || !Array.isArray(data.rides)) throw new Error('not a Kxko Brief backup');
-      saveRides(data.rides); if (data.study) write(K.study, data.study); if (data.settings) write(K.settings, data.settings);
+      saveRides(data.rides); if (data.study) write(K.study, data.study); if (data.studyStats) write(K.stats, data.studyStats); if (data.settings) write(K.settings, data.settings);
       applyTheme(); renderSettings(); alert(`Imported ${data.rides.length} rides.`);
     } catch (err) { alert(`Import failed: ${err.message}`); }
     e.target.value = '';
   });
   $('#wipe-btn').addEventListener('click', () => {
     if (!confirm('Erase all rides, study progress and settings on this device?')) return;
-    [K.rides, K.study, K.settings].forEach((k) => localStorage.removeItem(k));
+    [K.rides, K.study, K.stats, K.settings].forEach((k) => localStorage.removeItem(k));
     applyTheme(); renderSettings(); renderDashboard();
   });
 
@@ -815,17 +893,47 @@
     renderSettings(); renderStudy(); renderQuiz();
   }
 
+  async function generateQuizFromTopics(examId, replace = false) {
+    // The existing Edge Function generates question rows asynchronously from saved exam topics.
+    const started = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { exam_id: examId, ...(replace ? { replace: true } : {}) } });
+    if (!started?.success) throw new Error(started?.error || 'AI quiz generation could not start.');
+    const deadline = Date.now() + 120000;
+    while (Date.now() < deadline) {
+      const choices = await sbCall(`/rest/v1/exam_questions?select=id&exam_id=eq.${examId}&kind=eq.choice`);
+      if (choices.length >= 3) return;
+      const stateRows = await sbCall(`/rest/v1/exams?select=quiz_state,quiz_message&id=eq.${examId}`);
+      const state = stateRows[0] || {};
+      if (state.quiz_state === 'error') throw new Error(state.quiz_message || 'AI quiz generation failed.');
+      if (state.quiz_state === 'done') throw new Error('AI finished but produced no multiple-choice questions. Edit the test content and retry.');
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    throw new Error('AI is still generating questions. Reload the quiz in a moment.');
+  }
+
   async function loadLive(force = false) {
     if (!SB.url || !SB.key) { remote.status = 'not-configured'; return; }
-    if (!sbSignedIn()) { remote.status = 'signed-out'; remote.cards = []; remote.quiz = []; return; }
+    if (!sbSignedIn()) { remote.status = 'signed-out'; remote.cards = []; remote.quiz = []; remote.examList = []; return; }
     if (liveLoaded && !force) return;
     remote.status = 'loading';
     try {
-      const today = dayKey(Date.now());
-      const exams = await sbCall(`/rest/v1/exams?select=id,subject,exam_date,topics,round&exam_date=gte.${today}&order=exam_date.asc`);
+      // Keep past exams available for revision instead of silently dropping them after exam day.
+      let exams = await sbCall('/rest/v1/exams?select=id,subject,exam_date,topics,round,quiz_state,quiz_message&order=exam_date.asc');
+      // Generate quiz-ready rows from saved topic content. Maths needs choice rows because the quiz
+      // UI cannot use the solve/gap formats. Retry generation when it has fewer than three choices.
+      for (const exam of exams) {
+        const topics = tidy(exam.topics);
+        if (!topics) continue;
+        const existing = await sbCall(`/rest/v1/exam_questions?select=id,kind&exam_id=eq.${exam.id}`);
+        const usable = existing.filter((r) => ['choice', 'cover', 'match'].includes(r.kind)).length;
+        const choices = existing.filter((r) => r.kind === 'choice').length;
+        const isMath = /math|mathe/i.test(tidy(exam.subject));
+        if (usable === 0 || (isMath && choices < 3)) await generateQuizFromTopics(exam.id);
+      }
+      // Reload after asynchronous generation has completed.
+      exams = await sbCall('/rest/v1/exams?select=id,subject,exam_date,topics,round&order=exam_date.asc');
       remote.exams = exams.length;
       const subjectOf = Object.fromEntries(exams.map((e) => [e.id, tidy(e.subject) || 'Test']));
-      const rows = exams.length ? await sbCall(`/rest/v1/exam_questions?select=id,exam_id,kind,payload&exam_id=in.(${exams.map((e) => e.id).join(',')})`) : [];
+      const rows = exams.length ? await sbCall(`/rest/v1/exam_questions?select=id,exam_id,kind,payload,right_count,wrong_count&exam_id=in.(${exams.map((e) => e.id).join(',')})`) : [];
 
       const cards = [], quiz = [];
       for (const row of rows) {
@@ -851,8 +959,8 @@
             const options = shuffle([...shuffle(others).slice(0, 2), match]);
             quiz.push({ qid: row.id, subject, q: `Which explanation fits “${term}”?`, options, answer: options.indexOf(match), explain: tidy(pair.explain) });
           });
+        }
         } else if (row.kind === 'gap') {
-          // Fill in the blanks: one "___" per blank in the text, one answer per blank.
           const text = tidy(p.text);
           const answers = Array.isArray(p.answers) ? p.answers.map((a) => tidy(String(a))) : [];
           const blanks = (text.match(/___/g) || []).length;
@@ -860,20 +968,16 @@
             quiz.push({ qid: row.id, subject, type: 'gap', text, answers, explain: tidy(p.explain) });
           }
         } else if (row.kind === 'solve') {
-          // Solve it yourself: a task, the final answer, optional worked steps and optional auto-check spellings.
           const question = tidy(p.question), answerText = tidy(p.answer);
-          if (question && answerText) {
-            quiz.push({
-              qid: row.id, subject, type: 'solve', q: question, answer: answerText,
-              steps: Array.isArray(p.steps) ? p.steps.map((s) => tidy(String(s))).filter(Boolean) : [],
-              accept: Array.isArray(p.accept) ? p.accept.map((s) => tidy(String(s))).filter(Boolean) : [],
-              explain: tidy(p.explain)
-            });
-          }
-        }
+          if (question && answerText) quiz.push({
+            qid: row.id, subject, type: 'solve', q: question, answer: answerText,
+            steps: Array.isArray(p.steps) ? p.steps.map((s) => tidy(String(s))).filter(Boolean) : [],
+            accept: Array.isArray(p.accept) ? p.accept.map((s) => tidy(String(s))).filter(Boolean) : [],
+            explain: tidy(p.explain)
+          });
       }
       remote.examList = exams.map((e) => ({
-        subject: tidy(e.subject) || 'Test', date: e.exam_date, round: e.round, topics: tidy(e.topics),
+        id: e.id, subject: tidy(e.subject) || 'Test', date: e.exam_date, round: e.round, topics: tidy(e.topics),
         count: rows.filter((r) => r.exam_id === e.id && r.kind).length
       }));
       remote.cards = cards; remote.quiz = quiz;
@@ -893,15 +997,7 @@
 
   // Maths demo questions, shown with the demo content so the notation and question types can be tried without a test.
   const MATH_DEMO = [
-    { subject: 'Maths', q: 'What is the derivative of $x^3$?', options: ['$3x^2$', '$x^2$', '$frac(x^4, 4)$'], answer: 0, explain: 'Power rule: the derivative of $x^n$ is $n*x^(n-1)$, so $x^3$ becomes $3x^2$.' },
-    { subject: 'Maths', type: 'gap', text: 'The solutions of $x^2 = 49$ are $x = 7$ and $x =$ ___.', answers: ['-7'], explain: 'Both $7^2$ and $(-7)^2$ equal 49.' },
-    { subject: 'Maths', type: 'gap', text: '$sqrt(81)$ = ___ and $2^5$ = ___.', answers: ['9', '32'], explain: 'Nine times nine is 81, and $2^5 = 2*2*2*2*2 = 32$.' },
-    { subject: 'Maths', type: 'solve', q: 'Solve $x^2 - 5x + 6 = 0$.', answer: '$x = 2$ or $x = 3$', accept: ['2;3'], steps: ['Factorise: $(x - 2)(x - 3) = 0$', 'A product is zero when one factor is zero: $x - 2 = 0$ or $x - 3 = 0$', 'So $x = 2$ or $x = 3$'], explain: 'Look for two numbers that multiply to 6 and add to 5.' },
-    { subject: 'Maths', type: 'solve', q: 'Work out $frac(3, 4) + frac(5, 8)$ and give the result as a fraction.', answer: '$frac(11, 8)$', accept: ['11/8', '1.375'], steps: ['Common denominator 8: $frac(3, 4) = frac(6, 8)$', 'Add: $frac(6, 8) + frac(5, 8) = frac(11, 8)$'], explain: 'Fractions can only be added once the denominators match.' },
-    { subject: 'Maths', type: 'solve', q: 'Show that $sqrt(50) = 5*sqrt(2)$.', answer: '$sqrt(50) = sqrt(25*2) = 5*sqrt(2)$', steps: ['Split 50 into $25*2$', '$sqrt(25*2) = sqrt(25)*sqrt(2)$', '$sqrt(25) = 5$, so the result is $5*sqrt(2)$'], explain: 'Pull perfect squares out of the root.' }
-  ];
-
-  // Which content the Study and Quiz tabs use right now.
+    { subject: 'Maths', q: 'What is the derivative of $x^3$?', options: ['$3x^2
   function activeCards() { return remote.cards.length ? remote.cards : content.study; }
   function activeQuiz() { return remote.quiz.length ? remote.quiz : [...content.cycling, ...MATH_DEMO]; }
 
@@ -928,7 +1024,7 @@
     if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
     if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
     if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
-    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no quiz questions yet. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
     if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
     if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
     return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
@@ -971,7 +1067,32 @@
         <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
           <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
         <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
       </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
   }
 
   // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
@@ -1149,7 +1270,4263 @@
 
   window.kbApi.subjectColor = subjectColor;
 
-  // (The Admin → Server card is drawn and handled by server.js.)
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+, '$x^2
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+, '$frac(x^4, 4)
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+], answer: 0, explain: 'Power rule: the derivative of $x^n$ is $n*x^(n-1)$, so $x^3$ becomes $3x^2$.' },
+    { subject: 'Maths', type: 'gap', text: 'The solutions of $x^2 = 49$ are $x = 7$ and $x =$ ___.', answers: ['-7'], explain: 'Both $7^2$ and $(-7)^2$ equal 49.' },
+    { subject: 'Maths', type: 'gap', text: '$sqrt(81)$ = ___ and $2^5$ = ___.', answers: ['9', '32'], explain: 'Nine times nine is 81, and $2^5 = 2*2*2*2*2 = 32$.' },
+    { subject: 'Maths', type: 'solve', q: 'Solve $x^2 - 5x + 6 = 0$.', answer: '$x = 2$ or $x = 3
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+, accept: ['2;3'], steps: ['Factorise: $(x - 2)(x - 3) = 0
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+, 'A product is zero when one factor is zero: $x - 2 = 0$ or $x - 3 = 0
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+, 'So $x = 2$ or $x = 3
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+], explain: 'Look for two numbers that multiply to 6 and add to 5.' },
+    { subject: 'Maths', type: 'solve', q: 'Work out $frac(3, 4) + frac(5, 8)$ and give the result as a fraction.', answer: '$frac(11, 8)
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+, accept: ['11/8', '1.375'], steps: ['Common denominator 8: $frac(3, 4) = frac(6, 8)
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+, 'Add: $frac(6, 8) + frac(5, 8) = frac(11, 8)
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+], explain: 'Fractions can only be added once the denominators match.' },
+    { subject: 'Maths', type: 'solve', q: 'Show that $sqrt(50) = 5*sqrt(2)$.', answer: '$sqrt(50) = sqrt(25*2) = 5*sqrt(2)
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+, steps: ['Split 50 into $25*2
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+, '$sqrt(25*2) = sqrt(25)*sqrt(2)
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+, '$sqrt(25) = 5$, so the result is $5*sqrt(2)
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
+
+  // ---------- start ----------
+  try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
+  loadLive();
+  syncRides();
+  refreshAdminTab();
+  const initial = location.hash.replace('#', '');
+  go(initial || prefs().defaultTab || 'dashboard');
+})();
+], explain: 'Pull perfect squares out of the root.' }
+  ];
+
+
+  // Which content the Study and Quiz tabs use right now.
+  function activeCards() { return remote.cards.length ? remote.cards : content.study; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
+
+  function banner(id, kind, text, showSignIn = true) {
+    const el = $(id);
+    const button = showSignIn && kind !== 'live' ? '<button class="btn small-btn" data-goto="settings">Sign in</button>' : '';
+    el.className = `banner ${kind === 'live' ? 'live' : kind === 'error' ? 'error' : 'demo'}`;
+    el.innerHTML = `${esc(text)}${button}`;
+  }
+
+  function studyBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#study-banner', 'live', `Your upcoming tests: ${remote.cards.length} cards from ${remote.exams} test${remote.exams === 1 ? '' : 's'}.`, false);
+    if (s === 'loading') return banner('#study-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#study-banner', 'demo', 'No upcoming tests in your account. Showing demo cards.');
+    if (s === 'no-questions') return banner('#study-banner', 'demo', 'Your upcoming tests have no flashcards yet. Showing demo cards.');
+    if (s === 'error') return banner('#study-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo cards.`);
+    if (s === 'not-configured') return banner('#study-banner', 'demo', 'Supabase is not configured. Showing demo cards.', false);
+    return banner('#study-banner', 'demo', 'Showing demo cards. Sign in to study your real tests.');
+  }
+
+  function quizBanner() {
+    const s = remote.status;
+    if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
+    if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
+    if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
+    if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
+    if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
+    return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
+  }
+
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#si-submit'), err = $('#si-error');
+    btn.disabled = true; err.textContent = ''; err.className = 'small';
+    try {
+      await signIn($('#si-email').value, $('#si-password').value);
+      $('#si-password').value = '';
+      await loadLive(true);
+      await syncRides();
+      renderSettings();
+    } catch (ex) {
+      err.textContent = ex.message; err.className = 'small error';
+    } finally { btn.disabled = false; }
+  });
+  $('#signout-btn').addEventListener('click', signOut);
+
+  function renderUpcoming() {
+    const box = $('#upcoming-tests');
+    if (!box) return;
+    const note = $('#tests-note');
+    if (!sbSignedIn()) { note.textContent = ''; box.textContent = 'Sign in under Settings to see your upcoming tests.'; return; }
+    if (remote.status === 'loading') { note.textContent = ''; box.textContent = 'Loading…'; return; }
+    if (remote.status === 'error') { note.textContent = ''; box.textContent = `Couldn't load your tests: ${remote.error}`; return; }
+    if (!remote.examList.length) { note.textContent = ''; box.textContent = 'No upcoming tests in your account.'; return; }
+    const withItems = remote.examList.filter((e) => e.count > 0).length;
+    const today = dayKey(Date.now());
+    const next = remote.examList.find((e) => e.date >= today);
+    const days = next ? Math.round((new Date(next.date + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000) : null;
+    note.innerHTML = next
+      ? `<span class="countdown">${days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}: ${esc(next.subject)}</span> · ${withItems} of ${remote.examList.length} with items`
+      : `${withItems} of ${remote.examList.length} with items`;
+    box.innerHTML = remote.examList.map((e) => `
+      <div class="test-row" style="--subj:${esc(subjectColor(e.subject))}">
+        <div class="test-date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))}</div>
+        <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
+          <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
+        <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
+      </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
+  }
+
+  // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
+  const CFG = window.KB_CONFIG || { ownerEmail: '', weather: { name: '', lat: 0, lon: 0 }, modules: [] };
+  const MODULES_KEY = 'kb5.modules';
+  const WEATHER_KEY = 'kb5.weather';
+  const isOwner = () => Boolean(CFG.ownerEmail) && (sbSession()?.email || '').toLowerCase() === CFG.ownerEmail.toLowerCase();
+  const moduleOn = (key) => isOwner() && read(MODULES_KEY, {})[key] !== false;
+  const setModule = (key, on) => { const m = read(MODULES_KEY, {}); m[key] = on; write(MODULES_KEY, m); refreshAdminTab(); };
+  const weatherPlace = () => ({ ...CFG.weather, ...read(WEATHER_KEY, {}) });
+  const setWeatherPlace = (p) => write(WEATHER_KEY, p);
+
+  const isAdminUser = () => moduleOn('admin');
+  const canSeeTimetable = () => moduleOn('timetable');
+  const canSeeToday = () => moduleOn('today');
+  const canSeePlanner = () => canSeeToday() || canSeeTimetable();
+
+  function refreshAdminTab() {
+    document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
+    if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
+    applyTabPrefs();
+  }
+
+  // Shared API for the admin module (js/admin.js). Uses the same login and refresh logic.
+  async function ensureFresh() {
+    const s = sbSession();
+    if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
+  }
+  window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
+
+  function renderAccount() {
+    refreshAdminTab();
+    const s = sbSession();
+    $('#set-role').textContent = s?.access_token
+      ? `Signed in as ${s.email || 'your account'}. Your upcoming tests load into Study and Quiz.`
+      : 'Not signed in. Study and Quiz show demo content until you sign in.';
+    $('#signin-form').classList.toggle('hidden', Boolean(s?.access_token));
+    $('#signout-btn').classList.toggle('hidden', !s?.access_token);
+  }
+
+  // ---------- ride sync (signed-in users only; rides are private by row-level security) ----------
+  const newUid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  const rideToRow = (r) => ({
+    id: r.uid, start_ms: r.startMs, duration_sec: Math.round(r.durationSec || 0),
+    distance_m: r.distanceM || 0, elev_gain_m: r.elevGainM || 0, max_speed_mps: r.maxSpeedMps || 0,
+    name: r.name || '', notes: r.notes || '', splits: r.splits || [], points: r.points || []
+  });
+
+  const rideFromRow = (row) => ({
+    id: row.start_ms, uid: row.id, startMs: row.start_ms, durationSec: row.duration_sec,
+    distanceM: row.distance_m, elevGainM: row.elev_gain_m, maxSpeedMps: row.max_speed_mps,
+    name: row.name || '', notes: row.notes || '', splits: row.splits || [], points: row.points || []
+  });
+
+  async function pushRide(ride) {
+    if (!sbSignedIn() || !ride.uid) return;
+    try {
+      await sbCall('/rest/v1/cycling_rides?on_conflict=id', { method: 'POST', body: rideToRow(ride), prefer: 'resolution=merge-duplicates,return=minimal' });
+    } catch (err) { console.warn('Kxko: ride not saved online yet', err.message); }
+  }
+
+  async function deleteRemoteRide(uid) {
+    if (!sbSignedIn() || !uid) return;
+    try { await sbCall(`/rest/v1/cycling_rides?id=eq.${encodeURIComponent(uid)}`, { method: 'DELETE' }); }
+    catch (err) { console.warn('Kxko: delete not synced', err.message); }
+  }
+
+  // Two-way sync: gives every local ride a UUID, uploads rides the server lacks, downloads rides this device lacks.
+  async function syncRides() {
+    if (!sbSignedIn()) return;
+    let local = rides();
+    if (local.some((r) => !r.uid)) {
+      local = local.map((r) => (r.uid ? r : { ...r, uid: newUid() }));
+      saveRides(local);
+    }
+    try {
+      const serverRows = await sbCall('/rest/v1/cycling_rides?select=*&order=start_ms.desc');
+      const serverIds = new Set(serverRows.map((row) => row.id));
+      const localIds = new Set(local.map((r) => r.uid));
+      for (const r of local) if (!serverIds.has(r.uid)) await pushRide(r);
+      const pulled = serverRows.filter((row) => !localIds.has(row.id)).map(rideFromRow);
+      if (pulled.length) { saveRides([...local, ...pulled]); }
+      renderRides(); renderDashboard();
+    } catch (err) {
+      console.warn('Kxko: ride sync failed', err.message);
+    }
+  }
+
+
+  // Safety net: if a panel still says "Loading…" after 10 seconds, say what went wrong instead of spinning forever.
+  setTimeout(() => {
+    $$('#upcoming-tests, #today-weather, #today-briefing, #today-homework, #examples-list, #reviews-list, #questions-list, #requests-list, #tt-lessons, #tt-changes, #tt-homework')
+      .forEach((el) => {
+        if (/^Loading/.test(el.textContent.trim())) {
+          el.textContent = 'Did not load. Check the internet connection, then reload the page (or clear the site data in Settings → Safari).';
+        }
+      });
+  }, 10000);
+
+  // ---------- App preferences (Settings → Look) ----------
+  const PREFS_KEY = 'kb5.prefs';
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
+  const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
+  const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };
+  const prefs = () => ({ ...DEFAULT_PREFS, ...read(PREFS_KEY, {}) });
+  const savePrefs = (patch) => { write(PREFS_KEY, { ...prefs(), ...patch }); applyPrefs(); };
+
+  function applyTabPrefs() {
+    const hidden = new Set(prefs().hiddenTabs);
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('tab-off', hidden.has(t.dataset.tab) && t.dataset.tab !== 'dashboard'));
+  }
+  function applyPrefs() {
+    const p = prefs();
+    const root = document.documentElement;
+    root.style.setProperty('--lime', p.accent);
+    root.dataset.density = p.density;
+    applyTabPrefs();
+  }
+
+  // Subject colour: Settings override, else the keyword table in data/config.js.
+  function subjectColor(name) {
+    const n = String(name || '').toLowerCase();
+    const rules = window.KB_SUBJECT_COLORS || [];
+    const overrides = prefs().subjectColors || {};
+    const rule = rules.find((r) => r.match.some((term) => n.includes(term)));
+    if (!rule) return '#94a3b8';
+    return overrides[rule.label] || rule.color;
+  }
+
+  function renderAppSettings() {
+    const p = prefs();
+    $('#pref-accent').innerHTML = ACCENTS.map((c) => `<button type="button" class="swatch ${p.accent === c ? 'on' : ''}" data-accent="${c}" style="--c:${c}" aria-label="Accent colour ${c}" aria-pressed="${p.accent === c}"></button>`).join('');
+    $('#pref-density').value = p.density;
+    $('#pref-default-tab').innerHTML = Object.keys(TAB_LABELS).map((k) => `<option value="${k}" ${p.defaultTab === k ? 'selected' : ''}>${TAB_LABELS[k]}</option>`).join('');
+    $('#pref-tabs').innerHTML = Object.keys(TAB_LABELS).filter((k) => k !== 'dashboard' && k !== 'settings').map((k) => `
+      <label class="pref-row"><span>${TAB_LABELS[k]}</span><input type="checkbox" data-tab-toggle="${k}" ${p.hiddenTabs.includes(k) ? '' : 'checked'}></label>`).join('');
+    $('#pref-subjects').innerHTML = (window.KB_SUBJECT_COLORS || []).map((r) => {
+      const current = subjectColor(r.match[0]);
+      return `<div class="subject-row">
+        <span class="subject-name" style="--subj:${esc(current)}">${esc(r.label)}</span>
+        <div class="swatches small">${SUBJECT_PALETTE.map((c) => `<button type="button" class="swatch ${current === c ? 'on' : ''}" data-subject="${esc(r.label)}" data-color="${c}" style="--c:${c}" aria-label="${esc(r.label)} colour ${c}"></button>`).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#pref-accent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-accent]');
+    if (!b) return;
+    savePrefs({ accent: b.dataset.accent });
+    renderAppSettings();
+  });
+  $('#pref-density').addEventListener('change', (e) => savePrefs({ density: e.target.value }));
+  $('#pref-default-tab').addEventListener('change', (e) => savePrefs({ defaultTab: e.target.value }));
+  $('#pref-tabs').addEventListener('change', (e) => {
+    const key = e.target.dataset.tabToggle;
+    if (!key) return;
+    const hidden = new Set(prefs().hiddenTabs);
+    e.target.checked ? hidden.delete(key) : hidden.add(key);
+    savePrefs({ hiddenTabs: [...hidden] });
+  });
+  $('#pref-subjects').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-subject]');
+    if (!b) return;
+    savePrefs({ subjectColors: { ...(prefs().subjectColors || {}), [b.dataset.subject]: b.dataset.color } });
+    renderAppSettings();
+  });
+  $('#pref-reset').addEventListener('click', () => {
+    if (!confirm('Reset the app look and tab settings to the defaults?')) return;
+    localStorage.removeItem(PREFS_KEY); applyPrefs(); renderAppSettings();
+  });
+
+  window.kbApi.subjectColor = subjectColor;
+
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
 
   // ---------- start ----------
   try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }
