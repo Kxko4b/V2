@@ -700,9 +700,9 @@
     renderSettings(); renderStudy(); renderQuiz();
   }
 
-  async function generateQuizFromTopics(examId) {
+  async function generateQuizFromTopics(examId, replace = false) {
     // The existing Edge Function generates question rows asynchronously from saved exam topics.
-    const started = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { exam_id: examId } });
+    const started = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { exam_id: examId, ...(replace ? { replace: true } : {}) } });
     if (!started?.success) throw new Error(started?.error || 'AI quiz generation could not start.');
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
@@ -769,7 +769,7 @@
         }
       }
       remote.examList = exams.map((e) => ({
-        subject: tidy(e.subject) || 'Test', date: e.exam_date, round: e.round, topics: tidy(e.topics),
+        id: e.id, subject: tidy(e.subject) || 'Test', date: e.exam_date, round: e.round, topics: tidy(e.topics),
         count: rows.filter((r) => r.exam_id === e.id && ['choice', 'cover', 'match'].includes(r.kind)).length
       }));
       remote.cards = cards; remote.quiz = quiz;
@@ -857,7 +857,32 @@
         <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
           <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
         <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
       </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
   }
 
   // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
