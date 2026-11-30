@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=kb5-v21">
+  <link rel="stylesheet" href="styles.css?v=kb5-v24">
   <link rel="stylesheet" href="ui-cleanup.css">
 </head>
 <body>
@@ -233,6 +233,7 @@
         <button class="filter" data-admin-tab="questions">Questions</button>
         <button class="filter" data-admin-tab="requests">Requests</button>
         <button class="filter" data-admin-tab="server">Server</button>
+        <button class="filter" data-admin-tab="kxko">Kxko</button>
       </div>
 
       <div id="admin-examples">
@@ -267,6 +268,29 @@
           <p class="muted small">Fixed actions only. Each button runs one preset on the server.</p>
           <div id="server-presets" class="presets"></div>
           <pre id="server-output" class="server-output muted small">Choose a preset to see its output.</pre>
+        </div>
+      </div>
+
+      <div id="admin-kxko" class="hidden">
+        <div class="panel">
+          <div class="head"><div><h2>Kxko communication</h2><small class="muted">Shared with the Kxko Android app</small></div><button class="btn small" id="kxko-refresh">Refresh</button></div>
+          <div class="kxko-notifications"><h3>Notifications</h3><div id="kxko-notifications" class="muted small">Loading…</div></div>
+          <div class="admin-tabs kxko-tabs" role="tablist">
+            <button class="filter on" data-kxko-tab="conversation">Conversation</button>
+            <button class="filter" data-kxko-tab="thoughts">Thoughts</button>
+            <button class="filter" data-kxko-tab="activity">Activity</button>
+            <button class="filter" data-kxko-tab="permissions">Permissions</button>
+          </div>
+          <section id="kxko-pane-conversation" class="kxko-pane">
+            <div id="kxko-messages" class="kxko-feed muted small">Loading…</div>
+            <form id="kxko-message-form" class="kxko-compose"><label class="admin-label" for="kxko-message">Message Kxko</label><textarea id="kxko-message" maxlength="4000" required></textarea><button class="btn primary" type="submit">Send</button><div id="kxko-message-status" class="admin-msg" aria-live="polite"></div></form>
+          </section>
+          <section id="kxko-pane-thoughts" class="kxko-pane hidden"><div id="kxko-thoughts" class="kxko-feed muted small">Loading…</div></section>
+          <section id="kxko-pane-activity" class="kxko-pane hidden">
+            <label class="admin-label">Time period<select id="kxko-activity-period"><option value="3">Previous 3 hours</option><option value="12">Previous 12 hours</option><option value="24">Previous 24 hours</option><option value="168">Previous 7 days</option></select></label>
+            <div id="kxko-activity" class="kxko-feed muted small">Loading…</div>
+          </section>
+          <section id="kxko-pane-permissions" class="kxko-pane hidden"><div id="kxko-permissions" class="kxko-feed muted small">Loading…</div><h3>Permission audit</h3><div id="kxko-permission-audit" class="kxko-feed muted small">Loading…</div></section>
         </div>
       </div>
     </section>
@@ -373,3 +397,4 @@
   <script src="today.js"></script>
 </body>
 </html>
+
