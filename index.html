@@ -83,7 +83,7 @@
     <section class="view" id="view-study" data-title="Study">
       <div class="subtabs" role="tablist">
         <button class="filter on" data-sub-btn="cards">Flashcards</button>
-        <button class="filter" data-sub-btn="quiz">Quiz</button>
+        <button class="filter" data-sub-btn="quiz">Tests</button>
       </div>
 
       <div class="subview" data-sub-view="cards">
@@ -130,11 +130,11 @@
 
       <div class="subview hidden" data-sub-view="quiz">
         <div class="banner" id="quiz-banner"></div>
-        <div class="panel">
+        <div id="quiz-subjects" class="quiz-subjects"></div>
+        <div class="panel hidden" id="quiz-session-panel">
           <div class="head"><h2 id="quiz-progress"></h2><small class="muted" id="quiz-score"></small></div>
           <div class="meter"><div id="quiz-bar" class="meter-fill"></div></div>
-          <div class="meter timer-bar"><div id="quiz-timer" class="meter-fill"></div></div>
-          <small class="muted"> 30s per question. Running out counts as a miss.</small>
+          <small class="muted" id="quiz-mode-note">No countdown — take the time you need.</small>
         </div>
         <div id="quiz-body"></div>
       </div>
@@ -319,6 +319,11 @@
         <div class="admin-msg" id="wx-msg"></div>
       </div>
 
+      <div class="panel">
+        <h2>Test mode</h2>
+        <p class="muted small">Choose how you want to answer questions. This applies to every subject.</p>
+        <label class="field">Answer mode<select id="set-quiz-mode"><option value="normal">Normal test — tap or type answers</option><option value="voice">Voice-controlled — speak your answers</option></select></label>
+      </div>
       <div class="panel">
         <h2>Theme</h2>
         <label class="field">Appearance<select id="set-theme"><option value="system">Match system</option><option value="dark">Dark</option><option value="light">Light</option></select></label>

@@ -19,7 +19,7 @@
   const pad = (n) => String(n).padStart(2, '0');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  const defaults = { goalKm: 100, units: 'km', autoPause: false, theme: 'system' };
+  const defaults = { goalKm: 100, units: 'km', autoPause: false, theme: 'system', quizMode: 'normal' };
   const settings = () => ({ ...defaults, ...read(K.settings, {}) });
   const saveSettings = (p) => write(K.settings, { ...settings(), ...p });
   const rides = () => read(K.rides, []).sort((a, b) => b.startMs - a.startMs);
@@ -54,6 +54,7 @@
     saveSettings({ theme: dark ? 'light' : 'dark' }); applyTheme();
   });
   $('#set-theme').addEventListener('change', (e) => { saveSettings({ theme: e.target.value }); applyTheme(); });
+  $('#set-quiz-mode').addEventListener('change', (e) => { saveSettings({ quizMode: e.target.value === 'voice' ? 'voice' : 'normal' }); if (quiz.questions.length && quiz.index < quiz.questions.length) renderQuiz(); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (settings().theme === 'system') applyTheme(); });
 
   // ---------- navigation ----------
@@ -85,7 +86,7 @@
     const current = showSub(tab, sub);
     try {
       if (tab === 'dashboard') renderDashboard();
-      else if (tab === 'study') { if (current === 'quiz') (quiz.questions.length ? renderQuiz() : startQuiz()); else renderStudy(); }
+      else if (tab === 'study') { if (current === 'quiz') renderQuiz(); else renderStudy(); }
       else if (tab === 'rides') { if (current === 'history') renderRides(); else renderRideIdle(); }
       else if (tab === 'planner') { if (current === 'school') window.KB_TIMETABLE?.refresh(); else window.KB_TODAY?.refresh(); }
       else if (tab === 'admin') window.KB_ADMIN?.refresh();
@@ -481,6 +482,7 @@
   // ---------- quiz voice playback (ported from the native Cycling Quiz) ----------
   let quizAudio = null, quizAudioUrl = null;
   function stopQuizVoice() {
+    if (quiz?.recognition) { try { quiz.recognition.abort(); } catch { /* ignore */ } quiz.recognition = null; }
     if (quizAudio) { quizAudio.pause(); quizAudio.src = ''; quizAudio = null; }
     if (quizAudioUrl) { URL.revokeObjectURL(quizAudioUrl); quizAudioUrl = null; }
     if ('speechSynthesis' in window) speechSynthesis.cancel();
@@ -518,69 +520,124 @@
   let quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [] };
   let qTimer = null, qLeft = 0;
 
-  function startQuiz(questions = activeQuiz()) {
-    quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions };
+  function startQuiz(questions = activeQuiz(), subject = null) {
+    stopQuizTimer(); stopQuizVoice();
+    quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions, subject, statsSessionLogged: false };
     renderQuiz();
   }
 
-  function stopQuizTimer() { clearInterval(qTimer); qTimer = null; }
-  function startQuestionTimer() {
-    stopQuizTimer(); qLeft = QUIZ_SECONDS;
-    updateQuizTimer();
-    qTimer = setInterval(() => {
-      qLeft -= 0.1;
-      if (qLeft <= 0) { stopQuizTimer(); answer(-1); return; }
-      updateQuizTimer();
-    }, 100);
+  function availableQuizSubjects() {
+    const source = activeQuiz();
+    const names = remote.examList.length ? remote.examList.map((e) => e.subject) : source.map((q) => q.subject || 'Cycling');
+    return [...new Set(names.map((name) => tidy(name) || 'Other'))].sort((a, b) => a.localeCompare(b));
   }
-  function updateQuizTimer() { $('#quiz-timer').style.width = `${Math.max(0, qLeft / QUIZ_SECONDS * 100)}%`; }
+
+  function startQuizForSubject(subject) {
+    const questions = activeQuiz().filter((q) => (q.subject || 'Cycling') === subject);
+    if (!questions.length) {
+      const box = $('#quiz-subjects');
+      box.innerHTML = `<div class="panel empty"><h2>${esc(subject)}</h2><p class="muted">There aren't any answerable questions for this subject yet. Add test content or generate questions first.</p><button class="btn" id="back-to-subjects">Back to subjects</button></div>`;
+      $('#back-to-subjects').onclick = renderQuizSubjects;
+      return;
+    }
+    startQuiz(questions, subject);
+  }
+
+  function renderQuizSubjects() {
+    stopQuizTimer(); stopQuizVoice();
+    const box = $('#quiz-subjects');
+    $('#quiz-session-panel').classList.add('hidden');
+    box.classList.remove('hidden');
+    const subjects = availableQuizSubjects();
+    if (!subjects.length) { box.innerHTML = '<div class="panel empty"><h2>No subjects yet</h2><p class="muted">Sign in to load your school tests, or add demo questions.</p></div>'; return; }
+    box.innerHTML = '<div class="head"><h2>Choose a subject</h2><small class="muted">Tap to start a test</small></div>' + subjects.map((subject) => {
+      const count = activeQuiz().filter((q) => (q.subject || 'Cycling') === subject).length;
+      const examCount = remote.examList.filter((e) => e.subject === subject).length;
+      return `<button class="subject-test-card" type="button" data-test-subject="${esc(subject)}" style="--subj:${esc(subjectColor(subject))}"><span class="subject-test-dot"></span><span class="subject-test-copy"><b>${esc(subject)}</b><small>${count ? `${count} questions ready` : examCount ? 'Test exists · questions not ready yet' : 'Practice questions'}</small></span><span class="subject-test-arrow">→</span></button>`;
+    }).join('');
+    box.querySelectorAll('[data-test-subject]').forEach((button) => button.addEventListener('click', () => startQuizForSubject(button.dataset.testSubject)));
+  }
+
+  function stopQuizTimer() { clearInterval(qTimer); qTimer = null; }
+  function startQuestionTimer() { stopQuizTimer(); qLeft = 0; updateQuizTimer(); }
+  function updateQuizTimer() { const bar = $('#quiz-timer'); if (bar) bar.style.width = `${Math.max(0, qLeft / QUIZ_SECONDS * 100)}%`; }
 
   function renderQuiz() {
     quizBanner();
     const qs = quiz.questions, total = qs.length, body = $('#quiz-body');
-    $('#quiz-progress').textContent = quiz.index >= total ? 'Finished' : `Question ${quiz.index + 1} of ${total}`;
+    if (!total || !quiz.subject) { body.innerHTML = ''; renderQuizSubjects(); return; }
+    $('#quiz-subjects').classList.add('hidden');
+    $('#quiz-session-panel').classList.remove('hidden');
+    $('#quiz-mode-note').textContent = settings().quizMode === 'voice' ? 'Voice-controlled test · no countdown.' : 'Normal test · tap or type your answer · no countdown.';
+    $('#quiz-progress').textContent = quiz.index >= total ? 'Finished' : `${quiz.subject} · Question ${quiz.index + 1} of ${total}`;
     $('#quiz-score').textContent = `Score ${quiz.score}`;
     $('#quiz-bar').style.width = `${total ? quiz.index / total * 100 : 0}%`;
-    if (!total) { stopQuizTimer(); updateQuizTimer(); body.innerHTML = '<div class="panel empty"><h2>No questions</h2><p class="muted">Add questions in data/content.js.</p></div>'; return; }
+    if (!total) { stopQuizTimer(); updateQuizTimer(); body.innerHTML = ''; renderQuizSubjects(); return; }
 
     if (quiz.index >= total) {
-      stopQuizTimer(); $('#quiz-timer').style.width = '0%';
+      stopQuizTimer(); updateQuizTimer();
       if (!quiz.statsSessionLogged) { recordStudySession(quiz.index, quiz.score); quiz.statsSessionLogged = true; }
       const pct = Math.round(quiz.score / total * 100);
       body.innerHTML = `<div class="panel done"><span class="label">Result</span><div class="score-big">${quiz.score}/${total}</div>
         <p class="muted">${pct >= 80 ? 'Strong round.' : pct >= 50 ? 'Solid. Review the misses.' : 'Keep going, repetition works.'}</p>
         <div class="row" style="justify-content:center;flex-wrap:wrap">
           ${quiz.wrong.length ? '<button class="btn primary" id="retry-wrong">Retry missed</button>' : ''}
-          <button class="btn" id="restart-quiz">Start over</button></div></div>`;
-      $('#restart-quiz').addEventListener('click', () => startQuiz());
-      $('#retry-wrong')?.addEventListener('click', () => startQuiz(quiz.wrong.slice()));
+          <button class="btn" id="restart-quiz">Start over</button><button class="btn" id="choose-subject">Choose subject</button></div></div>`;
+      $('#restart-quiz').addEventListener('click', () => startQuiz(quiz.questions, quiz.subject));
+      $('#choose-subject').addEventListener('click', () => { quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [], subject: null }; renderQuiz(); });
+      $('#retry-wrong')?.addEventListener('click', () => startQuiz(quiz.wrong.slice(), quiz.subject));
       return;
     }
 
-    const q = qs[quiz.index];
+    const q = qs[quiz.index], voiceMode = settings().quizMode === 'voice';
     body.innerHTML = `<div class="panel">
+      <div class="head"><small class="muted">${esc(q.subject || quiz.subject || '')}</small><small class="muted">Question ${quiz.index + 1} / ${total}</small></div>
       <p class="q-text">${esc(q.q)}</p>
-      <button class="btn small" id="quiz-listen" type="button">Listen</button>
-      <div>${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${esc(o)}</span></button>`).join('')}</div>
+      ${voiceMode ? `<button class="btn small" id="quiz-listen" type="button">Read question aloud</button><button class="btn primary wide" id="quiz-speak-answer" type="button">Speak your answer</button><p class="muted small" id="voice-answer-status">Say A, B, C or D, or speak the answer text.</p>` : `<div class="quiz-answer-options">${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${esc(o)}</span></button>`).join('')}</div><form id="quiz-text-answer" class="quiz-text-answer"><label class="field">Or type your answer<input id="quiz-answer-input" type="text" autocomplete="off" placeholder="Type an answer…" ${quiz.answered ? 'disabled' : ''}></label><button class="btn primary wide" type="submit" ${quiz.answered ? 'disabled' : ''}>Submit answer</button></form>`}
       <p class="feedback" id="feedback"></p>
-      <button class="btn primary wide" id="next-q" ${quiz.answered ? '' : 'disabled'}>${quiz.index + 1 === total ? 'See result' : 'Next question'}</button>
+      <button class="btn primary wide" id="next-q" ${quiz.answered ? '' : 'disabled'}>${quiz.index + 1 === total ? 'See result' : 'Next question'}</button><button class="btn small" id="leave-test" type="button">Back to subjects</button>
     </div>`;
-    $('#quiz-listen')?.addEventListener('click', () => readQuizQuestion(q));
-    $('#quiz-body .opt').forEach((b) => b.addEventListener('click', () => answer(Number(b.dataset.i))));
-    $('#next-q').addEventListener('click', () => { if (!quiz.answered) return; quiz.index++; quiz.answered = false; quiz.picked = null; renderQuiz(); startQuestionTimer(); });
-    if (quiz.answered) markAnswer(quiz.picked); else startQuestionTimer();
+    if (voiceMode) { $('#quiz-listen')?.addEventListener('click', () => readQuizQuestion(q)); $('#quiz-speak-answer')?.addEventListener('click', () => listenForQuizAnswer(q)); }
+    else { $('#quiz-body .opt').forEach((b) => b.addEventListener('click', () => answer(Number(b.dataset.i)))); $('#quiz-text-answer')?.addEventListener('submit', (event) => { event.preventDefault(); submitTypedAnswer($('#quiz-answer-input').value); }); }
+    $('#next-q').addEventListener('click', () => { if (!quiz.answered) return; quiz.index++; quiz.answered = false; quiz.picked = null; quiz.listening = false; renderQuiz(); });
+    $('#leave-test').addEventListener('click', () => { quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [], subject: null }; renderQuiz(); });
+    if (quiz.answered) markAnswer(quiz.picked);
   }
 
   function answer(i) {
-    if (quiz.answered) return;
-    stopQuizTimer();
+    if (quiz.answered || !Number.isInteger(i)) return;
+    stopQuizTimer(); stopQuizVoice();
     quiz.answered = true; quiz.picked = i;
-    const q = quiz.questions[quiz.index];
-    if (i === q.answer) quiz.score++; else quiz.wrong.push(q);
-    recordStudyAnswer(i === q.answer);
-    reportAnswer(q.qid, i === q.answer);
-    markAnswer(i);
-    $('#next-q').disabled = false;
+    const q = quiz.questions[quiz.index], correct = i === q.answer;
+    if (correct) quiz.score++; else quiz.wrong.push(q);
+    recordStudyAnswer(correct); reportAnswer(q.qid, correct); markAnswer(i);
+    const next = $('#next-q'); if (next) next.disabled = false;
+  }
+
+  function normaliseAnswer(value) { return String(value || '').toLocaleLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
+  function answerIndexFromSpeech(value, q) {
+    const spoken = normaliseAnswer(value), letter = spoken.match(/^(?:option )?([abcd])(?: option)?$/);
+    if (letter) return 'abcd'.indexOf(letter[1]);
+    const matches = q.options.map((option, i) => ({ i, text: normaliseAnswer(option) })).filter((x) => x.text && (spoken === x.text || spoken.includes(x.text) || x.text.includes(spoken)));
+    return matches.length === 1 ? matches[0].i : -1;
+  }
+  function submitTypedAnswer(value) {
+    const typed = normaliseAnswer(value); if (!typed) { $('#quiz-answer-input')?.focus(); return; }
+    const index = answerIndexFromSpeech(typed, quiz.questions[quiz.index]); answer(index >= 0 ? index : -1);
+  }
+  function listenForQuizAnswer(q) {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition, status = $('#voice-answer-status'), button = $('#quiz-speak-answer');
+    if (!SpeechRecognition) { if (status) status.textContent = 'Speech recognition is not supported in this browser. Switch to Normal test in Settings.'; return; }
+    stopQuizVoice(); const recognition = new SpeechRecognition();
+    recognition.lang = /english|englisch/i.test(q.subject || '') ? 'en-GB' : 'de-DE'; recognition.interimResults = false; recognition.maxAlternatives = 3;
+    quiz.recognition = recognition; quiz.listening = true; button.disabled = true; button.textContent = 'Listening…';
+    if (status) status.textContent = 'Listening. Say the option letter or the answer.';
+    recognition.onresult = (event) => { const transcript = [...event.results[0]].map((result) => result.transcript).join(' '), index = answerIndexFromSpeech(transcript, q);
+      if (index >= 0) answer(index); else { quiz.listening = false; button.disabled = false; button.textContent = 'Try speaking again'; if (status) status.textContent = `I heard “${transcript}”, but couldn't match it to one option. Try saying A, B, C or D.`; }
+    };
+    recognition.onerror = (event) => { quiz.listening = false; button.disabled = false; button.textContent = 'Try again'; if (status) status.textContent = `Voice input error: ${event.error}. You can switch to Normal test in Settings.`; };
+    recognition.onend = () => { if (!quiz.answered) { quiz.listening = false; button.disabled = false; if (button.textContent === 'Listening…') button.textContent = 'Speak your answer'; } };
+    recognition.start();
   }
 
   function markAnswer(i) {
@@ -591,8 +648,10 @@
       if (idx === i && i !== q.answer) b.classList.add('wrong');
     });
     const fb = $('#feedback');
-    fb.textContent = i === q.answer ? 'Correct.' : i === -1 ? `Time's up. The answer is ${'ABCD'[q.answer]}.` : `Not quite. The answer is ${'ABCD'[q.answer]}.`;
+    fb.textContent = i === q.answer ? `Correct. ${q.explain || ''}`.trim() : `Not quite. The correct answer is ${q.options[q.answer]}.${q.explain ? ` ${q.explain}` : ''}`;
     fb.className = `feedback ${i === q.answer ? 'good' : 'bad'}`;
+    const input = $('#quiz-answer-input'); if (input) input.disabled = true;
+    const submit = $('#quiz-text-answer button[type="submit"]'); if (submit) submit.disabled = true;
     $('#quiz-score').textContent = `Score ${quiz.score}`;
     updateQuizTimer();
   }
@@ -638,6 +697,7 @@
     const s = settings();
     $('#set-goal').value = s.goalKm; $('#set-units').value = s.units; $('#set-autopause').checked = s.autoPause;
     $('#set-theme').value = s.theme;
+    $('#set-quiz-mode').value = s.quizMode || 'normal';
     renderAccount();
   }
   $('#set-goal').addEventListener('change', (e) => { const v = Math.max(10, Number(e.target.value) || 100); e.target.value = v; saveSettings({ goalKm: v }); });
@@ -792,7 +852,7 @@
           if (!prompt || !Number.isInteger(p.answer) || p.answer < 0 || p.answer >= raw.length || raw.length < 3) continue;
           const correct = raw[p.answer];
           const options = shuffle([...shuffle(raw.filter((o) => o !== correct)).slice(0, 2), correct]);
-          quiz.push({ qid: row.id, subject, q: prompt, options, answer: options.indexOf(correct), explain: tidy(p.explain) });
+          quiz.push({ qid: row.id, examId: row.exam_id, subject, q: prompt, options, answer: options.indexOf(correct), explain: tidy(p.explain) });
         } else if (row.kind === 'match') {
           const pairs = Array.isArray(p.pairs) ? p.pairs : [];
           const matches = [...new Set(pairs.map((x) => tidy(x?.match)).filter(Boolean))];
@@ -802,7 +862,7 @@
             const others = matches.filter((m) => m !== match);
             if (others.length < 2) return;
             const options = shuffle([...shuffle(others).slice(0, 2), match]);
-            quiz.push({ qid: row.id, subject, q: `Which explanation fits “${term}”?`, options, answer: options.indexOf(match), explain: tidy(pair.explain) });
+            quiz.push({ qid: row.id, examId: row.exam_id, subject, q: `Which explanation fits “${term}”?`, options, answer: options.indexOf(match), explain: tidy(pair.explain) });
           });
         }
       }
