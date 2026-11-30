@@ -200,4 +200,3 @@ revoke all on function public.kxko_audit_permission_status() from public, anon, 
 drop trigger if exists kxko_audit_permission_status_trigger on public.kxko_permission_requests;
 create trigger kxko_audit_permission_status_trigger after update on public.kxko_permission_requests
   for each row execute function public.kxko_audit_permission_status();
-
