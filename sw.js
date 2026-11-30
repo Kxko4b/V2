@@ -1,7 +1,7 @@
 /* Offline support. Network first: a fresh copy is used whenever the phone is online,
    and the cache is only the fallback. A missing file never stops the service worker from installing. */
-const CACHE = 'kb5-v23';
-const SHELL = ['./', './index.html', './styles.css?v=kb5-v21', './ui-cleanup.css', './app.js?v=kb5-v23', './math.js?v=kb5-v21', './server.js', './live.js',
+const CACHE = 'kb5-v24';
+const SHELL = ['./', './index.html', './styles.css?v=kb5-v24', './ui-cleanup.css', './app.js?v=kb5-v23', './math.js?v=kb5-v21', './server.js', './live.js',
   './data/config.js', './data/content.js', './admin.js', './timetable.js', './today.js', './briefing.js',
   './manifest.json', './icon.svg'];
 
@@ -28,3 +28,4 @@ self.addEventListener('fetch', (e) => {
     }).catch(() => caches.match(e.request).then((hit) => hit || caches.match('./index.html')))
   );
 });
+
