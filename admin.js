@@ -151,6 +151,10 @@
   });
   $('#kxko-activity-period').addEventListener('change', loadActivity);
   $('#kxko-refresh').addEventListener('click', loadKxko);
+  $('#kxko-stop').addEventListener('click', async () => {
+    try { await sendKxkoMessage('not today'); setMsg($('#kxko-message-status'), 'Stop sent. Kxko will pause autonomous work.', true); }
+    catch (err) { setMsg($('#kxko-message-status'), `Could not stop Kxko: ${err.message}`, false); }
+  });
   window.addEventListener('online', flushQueuedMessages);
   if (refreshTimer) clearInterval(refreshTimer);
   refreshTimer = setInterval(() => { if (isAdmin() && active === 'kxko' && !document.hidden) loadKxko(); }, 30000);
