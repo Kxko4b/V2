@@ -22,7 +22,7 @@
   document.querySelectorAll('[data-admin-tab]').forEach((btn) => btn.addEventListener('click', () => {
     const name = btn.dataset.adminTab;
     document.querySelectorAll('[data-admin-tab]').forEach((b) => b.classList.toggle('on', b === btn));
-    ['examples', 'reviews', 'questions', 'requests'].forEach((t) => $(`#admin-${t}`).classList.toggle('hidden', t !== name));
+    ['examples', 'reviews', 'questions', 'requests', 'server', 'kxko'].forEach((t) => $(`#admin-${t}`)?.classList.toggle('hidden', t !== name));
     load(name);
   }));
 
@@ -32,9 +32,249 @@
     if (name === 'reviews') loadReviews();
     if (name === 'questions') loadQuestions();
     if (name === 'requests') loadRequests();
+    if (name === 'kxko') loadKxko();
   }
 
   function refresh() { if (isAdmin()) load(active); }
+
+  // Kxko communication uses the signed-in owner session and owner-only RLS.
+  // Desktop alerts are opt-in and only fire for notifications created after this
+  // page first loads them; old unread items are not replayed as new alerts.
+  let kxkoPane = 'conversation';
+  let conversationId = null;
+  let refreshTimer = null;
+  let knownKxkoNotificationIds = null;
+
+  function updateKxkoAlertControls() {
+    const button = $('#kxko-alerts-enable');
+    const status = $('#kxko-alerts-status');
+    if (!button || !status) return;
+    if (!('Notification' in window)) {
+      button.disabled = true;
+      button.textContent = 'Desktop alerts unavailable';
+      status.textContent = 'This browser does not support desktop notifications.';
+    } else if (Notification.permission === 'granted') {
+      button.disabled = true;
+      button.textContent = 'Desktop alerts enabled';
+      status.textContent = 'New Kxko alerts can appear while this page is open.';
+    } else if (Notification.permission === 'denied') {
+      button.disabled = true;
+      button.textContent = 'Desktop alerts blocked';
+      status.textContent = 'Allow notifications for this site in your browser settings.';
+    } else {
+      button.disabled = false;
+      button.textContent = 'Enable desktop alerts';
+      status.textContent = 'Optional: allow system alerts when Kxko reports a problem.';
+    }
+  }
+
+  function showKxkoDesktopAlert(row) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+      const alert = new Notification(row.title || 'Kxko needs attention', {
+        body: row.body || 'Open Kxko-brief to review the latest update.',
+        icon: './icon.svg',
+        tag: 'kxko-' + String(row.id),
+      });
+      alert.onclick = () => {
+        window.focus();
+        alert.close();
+      };
+    } catch (error) {
+      console.warn('Could not display Kxko desktop alert:', error);
+    }
+  }
+
+  const alertButton = $('#kxko-alerts-enable');
+  alertButton?.addEventListener('click', async () => {
+    if (!('Notification' in window)) return updateKxkoAlertControls();
+    try {
+      if (Notification.permission === 'default') await Notification.requestPermission();
+    } finally {
+      updateKxkoAlertControls();
+    }
+  });
+  updateKxkoAlertControls();
+  document.querySelectorAll('[data-kxko-tab]').forEach((button) => button.addEventListener('click', () => {
+    kxkoPane = button.dataset.kxkoTab;
+    document.querySelectorAll('[data-kxko-tab]').forEach((item) => item.classList.toggle('on', item === button));
+    document.querySelectorAll('.kxko-pane').forEach((pane) => pane.classList.toggle('hidden', pane.id !== `kxko-pane-${kxkoPane}`));
+    loadKxko();
+  }));
+
+  async function loadKxko() {
+    if (!isAdmin() || active !== 'kxko') return;
+    const jobs = [loadNotifications()];
+    if (kxkoPane === 'conversation') jobs.push(loadConversation());
+    if (kxkoPane === 'thoughts') jobs.push(loadThoughts());
+    if (kxkoPane === 'activity') jobs.push(loadActivity());
+    if (kxkoPane === 'permissions') jobs.push(loadPermissions());
+    await Promise.allSettled(jobs);
+  }
+
+  async function loadNotifications() {
+    const box = $('#kxko-notifications');
+    try {
+      const rows = await api().call('/rest/v1/kxko_notifications?select=id,kind,title,body,created_at,read_at&read_at=is.null&order=created_at.desc&limit=30');
+      const currentIds = new Set(rows.map((row) => String(row.id)));
+      if (knownKxkoNotificationIds === null) {
+        knownKxkoNotificationIds = currentIds;
+      } else {
+        const fresh = rows.filter((row) => !knownKxkoNotificationIds.has(String(row.id)) && !row.read_at);
+        if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+          fresh.slice().reverse().forEach(showKxkoDesktopAlert);
+        }
+        knownKxkoNotificationIds = currentIds;
+      }
+      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record ${row.read_at ? '' : 'unread'}"><strong>${esc(row.title)}</strong><span class="muted small">${esc(row.kind)} · ${fmt(row.created_at)}</span><p>${esc(row.body)}</p>${row.read_at ? '' : `<button class="btn small" data-kxko-read="${esc(row.id)}">Mark read</button>`}</article>`).join('') : '<p>No notifications.</p>';
+      if (rows.length) $('#kxko-notification-count')?.classList.remove('hidden');
+      else $('#kxko-notification-count')?.classList.add('hidden');
+    } catch (err) { box.textContent = `Could not load notifications: ${err.message}`; }
+  }
+
+  async function loadConversation() {
+    const box = $('#kxko-messages');
+    try {
+      const rows = await api().call('/rest/v1/kxko_messages?select=id,conversation_id,sender,message_type,body,reply_to,status,created_at&order=created_at.asc&limit=300');
+      conversationId = rows.length ? rows[rows.length - 1].conversation_id : null;
+      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record kxko-message ${row.sender === 'user' ? 'from-user' : 'from-kxko'}"><strong>${row.message_type === 'question' ? 'Kxko asks' : row.sender === 'user' ? 'You' : 'Kxko'}</strong><span class="muted small">${fmt(row.created_at)}${row.message_type === 'question' && row.status === 'dismissed' ? ' · dismissed' : ''}</span><p>${esc(row.body)}</p>${row.message_type === 'question' && row.status === 'pending' ? `<form class="kxko-answer-form" data-kxko-answer="${esc(row.id)}"><textarea maxlength="4000" required aria-label="Answer Kxko"></textarea><button class="btn small primary">Answer</button><button class="btn small" type="button" data-kxko-dismiss="${esc(row.id)}">Dismiss</button></form>` : ''}</article>`).join('') : '<p>No conversation yet. Messages and questions from Kxko will appear here.</p>';
+      await flushQueuedMessages();
+    } catch (err) { box.textContent = `Could not load conversation: ${err.message}`; }
+  }
+
+  async function loadThoughts() {
+    const box = $('#kxko-thoughts');
+    try {
+      const rows = await api().call('/rest/v1/kxko_thoughts?select=id,category,body,source_kind,created_at&order=created_at.desc&limit=100');
+      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record"><strong>${esc(row.category)}</strong><span class="muted small">${row.source_kind === 'recorded' ? 'Recorded entry' : 'Generated summary'} · ${fmt(row.created_at)}</span><p>${esc(row.body)}</p></article>`).join('') : '<p>No saved thoughts yet.</p>';
+    } catch (err) { box.textContent = `Could not load thoughts: ${err.message}`; }
+  }
+
+  function safeKxkoRenderUrl(details) {
+    if (!details || typeof details !== 'object' || Array.isArray(details)) return null;
+    const candidate = details.blender_render_url || details.render_image_url ||
+      details.image_url || details.render?.image_url || details.render?.url;
+    if (typeof candidate !== 'string' || candidate.length > 2048) return null;
+    try {
+      const image = new URL(candidate, api().SB.url);
+      const backend = new URL(api().SB.url);
+      if (image.protocol !== 'https:' || image.origin !== backend.origin) return null;
+      if (!image.pathname.startsWith('/storage/v1/object/')) return null;
+      if (!/\.(png|jpe?g|webp)$/i.test(image.pathname)) return null;
+      return image.href;
+    } catch (_) { return null; }
+  }
+
+  async function loadArtifacts() {
+    const box = $('#kxko-artifacts');
+    if (!box) return;
+    try {
+      const rows = await api().call('/rest/v1/kxko_artifacts?select=id,object_path,file_name,mime_type,size_bytes,title,description,created_at&order=created_at.desc&limit=100');
+      const cards = await Promise.all(rows.map(async (row) => {
+        const path = row.object_path.split('/').map(encodeURIComponent).join('/');
+        const signed = await api().call(`/storage/v1/object/sign/kxko-artifacts/${path}`, { method: 'POST', body: { expiresIn: 3600 } });
+        const signedPath = signed.signedURL || signed.signedUrl;
+        if (typeof signedPath !== 'string' || !signedPath) throw new Error('Storage did not return a signed image URL.');
+        // Supabase Storage commonly returns /object/sign/... without the /storage/v1 prefix.
+        // Preserve absolute and already-prefixed URLs, and add the API prefix when needed.
+        const imageUrl = signedPath.startsWith('http')
+          ? new URL(signedPath).href
+          : new URL(signedPath.startsWith('/storage/v1/')
+            ? signedPath
+            : signedPath.startsWith('/object/')
+              ? `/storage/v1${signedPath}`
+              : (() => { let relative = signedPath; while (relative.startsWith('/')) relative = relative.slice(1); return `/storage/v1/${relative}`; })(),
+          api().SB.url).href;
+        return `<article class="kxko-artifact"><a href="${esc(imageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${esc(imageUrl)}" alt="${esc(row.title || row.file_name)}" loading="lazy" decoding="async"></a><div class="kxko-artifact-meta"><strong>${esc(row.title || row.file_name)}</strong><small class="muted">${fmt(row.created_at)} · ${(Number(row.size_bytes) / 1048576).toFixed(2)} MB</small>${row.description ? `<small>${esc(row.description)}</small>` : ''}</div></article>`;
+      }));
+      box.innerHTML = cards.length ? cards.join('') : '<p>No images uploaded yet. Kxko renders will appear here.</p>';
+    } catch (err) { box.textContent = `Could not load images: ${err.message}`; }
+  }
+
+  async function loadActivity() {
+    const box = $('#kxko-activity');
+    try {
+      const hours = Math.max(1, Math.min(168, Number($('#kxko-activity-period').value) || 3));
+      const since = new Date(Date.now() - hours * 3600000).toISOString();
+      const rows = await api().call(`/rest/v1/kxko_activities?select=id,kind,summary,details,occurred_at,outcome&occurred_at=gte.${encodeURIComponent(since)}&order=occurred_at.desc&limit=300`);
+      box.innerHTML = rows.length ? rows.map((row) => {
+        const imageUrl = safeKxkoRenderUrl(row.details);
+        const image = imageUrl
+          ? `<a class="kxko-render-link" href="${esc(imageUrl)}" target="_blank" rel="noopener noreferrer"><img class="kxko-render-image" src="${esc(imageUrl)}" alt="Blender render for ${esc(row.summary)}" loading="lazy" decoding="async"><span class="muted small">Open full-size Blender render</span></a>`
+          : '';
+        return `<article class="kxko-record"><strong>${esc(row.kind)} · ${esc(row.outcome)}</strong><span class="muted small">${fmt(row.occurred_at)}</span><p>${esc(row.summary)}</p>${image}${row.details ? `<details><summary>Recorded details</summary><pre>${esc(JSON.stringify(row.details, null, 2))}</pre></details>` : ''}</article>`;
+      }).join('') : '<p>No recorded activity in this period.</p>';
+      await loadArtifacts();
+    } catch (err) { box.textContent = `Could not load activity: ${err.message}`; }
+  }
+
+  async function loadPermissions() {
+    const box = $('#kxko-permissions');
+    try {
+      const rows = await api().call('/rest/v1/kxko_permission_requests?select=id,summary,reason,action,status,requested_at,expires_at,decided_at&order=requested_at.desc&limit=100');
+      box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record"><strong>${esc(row.summary)}</strong><span class="muted small">${esc(row.status)} · requested ${fmt(row.requested_at)} · expires ${fmt(row.expires_at)}</span><p>${esc(row.reason)}</p><details><summary>Requested action</summary><pre>${esc(JSON.stringify(row.action, null, 2))}</pre></details>${row.status === 'pending' ? `<div class="kxko-actions"><button class="btn small primary" data-kxko-permission="${esc(row.id)}" data-decision="approved">Approve once</button><button class="btn small danger" data-kxko-permission="${esc(row.id)}" data-decision="rejected">Reject</button>` : ''}</article>`).join('') : '<p>No permission requests.</p>';
+      const audit = await api().call('/rest/v1/kxko_permission_audit?select=id,request_id,from_status,to_status,actor,created_at&order=created_at.desc&limit=100');
+      $('#kxko-permission-audit').innerHTML = audit.length ? audit.map((row) => `<article class="kxko-record"><strong>${esc(row.from_status)} → ${esc(row.to_status)}</strong><span class="muted small">${esc(row.actor)} · ${fmt(row.created_at)}</span><p>Request ${esc(row.request_id)}</p></article>`).join('') : '<p>No permission decisions recorded.</p>';
+    } catch (err) { box.textContent = `Could not load permission history: ${err.message}`; }
+  }
+
+  function messageQueue() { try { return JSON.parse(localStorage.getItem('kxko.phone.queue') || '[]'); } catch (_) { return []; } }
+  function saveMessageQueue(queue) { try { localStorage.setItem('kxko.phone.queue', JSON.stringify(queue.slice(-50))); } catch (_) {} }
+  async function sendKxkoMessage(body, messageType = 'message', replyTo = null) {
+    const value = body.trim();
+    if (!value) return;
+    const queue = messageQueue();
+    let ownerId = api().session()?.user_id;
+    if (!ownerId) {
+      try { ownerId = JSON.parse(atob(api().session()?.access_token?.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; } catch (_) {}
+    }
+    const row = { id: crypto.randomUUID(), client_id: crypto.randomUUID(), owner_id: ownerId || null, sender: 'user', message_type: messageType, body: value, reply_to: replyTo, conversation_id: conversationId || crypto.randomUUID() };
+    if (!row.owner_id) throw new Error('Your signed-in account could not be confirmed. Please sign in again.');
+    if (!navigator.onLine) { queue.push(row); saveMessageQueue(queue); setMsg($('#kxko-message-status'), 'Saved on this phone; it will send when online.', true); return; }
+    await api().call('/rest/v1/kxko_conversations?on_conflict=id', { method: 'POST', body: { id: row.conversation_id, owner_id: row.owner_id }, prefer: 'resolution=ignore-duplicates,return=minimal' });
+    await api().call('/rest/v1/kxko_messages?on_conflict=owner_id,client_id', { method: 'POST', body: row, prefer: 'resolution=ignore-duplicates,return=minimal' });
+    conversationId = row.conversation_id;
+    setMsg($('#kxko-message-status'), 'Sent to Kxko.', true);
+    await loadKxko();
+  }
+
+  async function flushQueuedMessages() {
+    if (!navigator.onLine) return;
+    const queue = messageQueue();
+    if (!queue.length) return;
+    const unsent = [];
+    for (const row of queue) {
+      try {
+        if (!row.id || !row.client_id || !row.owner_id) throw new Error('Offline message needs a fresh sign-in.');
+        await api().call('/rest/v1/kxko_conversations?on_conflict=id', { method: 'POST', body: { id: row.conversation_id, owner_id: row.owner_id }, prefer: 'resolution=ignore-duplicates,return=minimal' });
+        await api().call('/rest/v1/kxko_messages?on_conflict=owner_id,client_id', { method: 'POST', body: row, prefer: 'resolution=ignore-duplicates,return=minimal' });
+      }
+      catch (_) { unsent.push(row); }
+    }
+    saveMessageQueue(unsent);
+    if (queue.length !== unsent.length) $('#kxko-message-status').textContent = 'Offline messages sent.';
+  }
+
+  $('#kxko-message-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const input = $('#kxko-message');
+    try { await sendKxkoMessage(input.value); input.value = ''; }
+    catch (err) { setMsg($('#kxko-message-status'), `Could not send: ${err.message}`, false); }
+  });
+  $('#kxko-activity-period').addEventListener('change', loadActivity);
+  $('#kxko-refresh').addEventListener('click', loadKxko);
+  $('#kxko-stop').addEventListener('click', async () => {
+    try { await sendKxkoMessage('not today'); setMsg($('#kxko-message-status'), 'Stop sent. Kxko will pause autonomous work.', true); }
+    catch (err) { setMsg($('#kxko-message-status'), `Could not stop Kxko: ${err.message}`, false); }
+  });
+  window.addEventListener('online', flushQueuedMessages);
+  if (refreshTimer) clearInterval(refreshTimer);
+  // Keep polling while the Kxko panel is selected, including a background tab.
+  // Browser throttling still applies; this is not a substitute for server push.
+  refreshTimer = setInterval(() => { if (isAdmin() && active === 'kxko') loadKxko(); }, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && isAdmin() && active === 'kxko') loadKxko();
+  });
 
   // Edit blocks: a hidden form under each item, opened by its Edit button.
   const editBlock = (id, body) => `<div class="admin-edit hidden" data-edit-block="${esc(id)}">${body}</div>`;
@@ -103,9 +343,48 @@
     const box = $('#reviews-list');
     box.textContent = 'Loading…';
     try {
-      const rows = await api().call('/rest/v1/reviews?select=id,name,rating,message,created_at&order=created_at.desc');
+      const rows = await api().call('/rest/v1/reviews?select=id,name,rating,message,created_at,file_url,image_url&order=created_at.desc');
       if (!rows.length) { box.textContent = 'No reviews yet.'; return; }
-      box.innerHTML = rows.map((r) => `
+
+      // Older reviews may store one image directly on the review; newer uploads
+      // can also be stored as multiple rows in the related review-images table.
+      let relatedImages = [];
+      try {
+        relatedImages = await api().call('/rest/v1/review-images?select=review_id,image_url&order=id.asc');
+      } catch (imageError) {
+        console.warn('Could not load related review photos:', imageError);
+      }
+      const imagesByReview = new Map();
+      relatedImages.forEach((item) => {
+        const key = String(item.review_id);
+        if (!imagesByReview.has(key)) imagesByReview.set(key, []);
+        imagesByReview.get(key).push(item.image_url);
+      });
+
+      const safeReviewImageUrl = (candidate) => {
+        if (typeof candidate !== 'string' || candidate.length > 2048) return null;
+        try {
+          const image = new URL(candidate, api().SB.url);
+          const backend = new URL(api().SB.url);
+          if (image.protocol !== 'https:' || image.origin !== backend.origin) return null;
+          if (!image.pathname.startsWith('/storage/v1/object/')) return null;
+          if (!/\\.(png|jpe?g|webp|gif|avif)$/i.test(image.pathname)) return null;
+          return image.href;
+        } catch (_) { return null; }
+      };
+
+      box.innerHTML = rows.map((r) => {
+        const photos = [...new Set([
+          r.image_url,
+          r.file_url,
+          ...(imagesByReview.get(String(r.id)) || []),
+        ].map(safeReviewImageUrl).filter(Boolean))];
+        const photoMarkup = photos.length
+          ? `<div class="review-photo-strip" aria-label="Photos attached to review">${photos.map((url, index) =>
+              `<a class="review-photo-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><img class="review-photo" src="${esc(url)}" alt="Review photo ${index + 1}" loading="lazy" decoding="async"></a>`
+            ).join('')}</div>`
+          : '';
+        return `
         <div class="admin-item">
           <div class="admin-row">
             <div class="admin-grow">
@@ -116,6 +395,7 @@
             <button class="btn small" data-edit-toggle="${esc(r.id)}">Edit</button>
             <button class="btn small danger" data-del-review="${esc(r.id)}">Delete</button>
           </div>
+          ${photoMarkup}
           ${editBlock(r.id, `
             <label class="admin-label">Name<input id="rv-name-${esc(r.id)}" value="${val(r.name)}" maxlength="80"></label>
             <label class="admin-label">Rating
@@ -123,7 +403,8 @@
             </label>
             <label class="admin-label">Message<textarea id="rv-msg-${esc(r.id)}" maxlength="1000">${val(r.message)}</textarea></label>
             <button class="btn small primary" data-save-review="${esc(r.id)}">Save</button>`)}
-        </div>`).join('');
+        </div>`;
+      }).join('');
     } catch (err) { box.textContent = `Could not load: ${err.message}`; }
   }
 
@@ -274,6 +555,53 @@
         loadRequests();
       } catch (err) { alert(err.message); }
     }
+  });
+
+  document.addEventListener('submit', async (event) => {
+    const form = event.target.closest('[data-kxko-answer]');
+    if (!form) return;
+    event.preventDefault();
+    const questionId = form.dataset.kxkoAnswer;
+    const answer = form.querySelector('textarea').value;
+    try {
+      await sendKxkoMessage(answer, 'answer', questionId);
+      await api().call(`/rest/v1/kxko_messages?id=eq.${encodeURIComponent(questionId)}&status=eq.pending`, {
+        method: 'PATCH', body: { status: 'answered' }, prefer: 'return=minimal',
+      });
+      await loadKxko();
+    } catch (err) { alert(`Could not answer the question: ${err.message}`); }
+  });
+
+  document.addEventListener('click', async (event) => {
+    const target = event.target.closest('[data-kxko-read], [data-kxko-dismiss], [data-kxko-permission]');
+    if (!target) return;
+    try {
+      if (target.dataset.kxkoRead) {
+        await api().call(`/rest/v1/kxko_notifications?id=eq.${encodeURIComponent(target.dataset.kxkoRead)}&read_at=is.null`, {
+          method: 'PATCH', body: { read_at: new Date().toISOString() }, prefer: 'return=minimal',
+        });
+        // Acknowledged notifications disappear from the dashboard immediately.
+        target.closest('.kxko-record')?.remove();
+        if (!$('#kxko-notifications')?.querySelector('[data-kxko-read]')) {
+          const box = $('#kxko-notifications');
+          if (box) box.innerHTML = '<p>No notifications.</p>';
+          $('#kxko-notification-count')?.classList.add('hidden');
+        }
+      } else if (target.dataset.kxkoDismiss) {
+        if (!confirm('Dismiss this question?')) return;
+        await api().call(`/rest/v1/kxko_messages?id=eq.${encodeURIComponent(target.dataset.kxkoDismiss)}&status=eq.pending`, {
+          method: 'PATCH', body: { status: 'dismissed' }, prefer: 'return=minimal',
+        });
+      } else if (target.dataset.kxkoPermission) {
+        const decision = target.dataset.decision;
+        const wording = decision === 'approved' ? 'Approve this exact action once?' : 'Reject this action?';
+        if (!confirm(wording)) return;
+        await api().call(`/rest/v1/kxko_permission_requests?id=eq.${encodeURIComponent(target.dataset.kxkoPermission)}&status=eq.pending&expires_at=gt.${encodeURIComponent(new Date().toISOString())}`, {
+          method: 'PATCH', body: { status: decision, decided_at: new Date().toISOString() }, prefer: 'return=minimal',
+        });
+      }
+      await loadKxko();
+    } catch (err) { alert(`Could not save your response: ${err.message}`); }
   });
 
   window.KB_ADMIN = { refresh, isAdmin };

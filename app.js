@@ -6,8 +6,8 @@
   const DAY = 86_400_000;
   const MAX_ACCURACY_M = 25, MIN_STEP_M = 2, MIN_CLIMB_M = 0.8;
   const STOP_SPEED_MPS = 0.8, STOP_AFTER_SEC = 8;
-  const MAX_BOX = 5, QUIZ_SECONDS = 15, GAP_SECONDS = 40;
-  const K = { rides: 'kb4.rides', study: 'kb4.study', settings: 'kb4.settings' };
+  const MAX_BOX = 5, QUIZ_SECONDS = 30;
+  const K = { rides: 'kb4.rides', study: 'kb4.study', settings: 'kb4.settings', stats: 'kb4.studyStats' };
 
   // Old tab names still work (bookmarks, saved defaults). Each maps to a main tab plus a sub-section.
   const ALIASES = { quiz: ['study', 'quiz'], ride: ['rides', 'record'], today: ['planner', 'today'], timetable: ['planner', 'school'] };
@@ -18,11 +18,15 @@
   const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
   const pad = (n) => String(n).padStart(2, '0');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const MATH = window.KBMath || { html: esc, answerHtml: esc, gapMatches: () => false, solveMatches: () => false, looksLikeMaths: () => false };
+  function mathText(value, subject = '') {
+    let source = String(value ?? '');
+    if (/math|mathe|physik|physics|chemie|chemistry/i.test(subject) && !source.includes('$') && MATH.looksLikeMaths(source)) source = `$${source}$`;
+    return MATH.html(source);
+  }
+  const mathAnswer = (value) => MATH.answerHtml(String(value ?? ''));
 
-  // Maths notation ($x^2$, sqrt(), frac() ...) lives in math.js. If it failed to load, text is simply shown escaped.
-  const M = window.KBMath || { html: esc, answerHtml: esc, gapMatches: () => false, solveMatches: () => false };
-
-  const defaults = { goalKm: 100, units: 'km', autoPause: false, theme: 'system' };
+  const defaults = { goalKm: 100, units: 'km', autoPause: false, theme: 'system', quizMode: 'normal' };
   const settings = () => ({ ...defaults, ...read(K.settings, {}) });
   const saveSettings = (p) => write(K.settings, { ...settings(), ...p });
   const rides = () => read(K.rides, []).sort((a, b) => b.startMs - a.startMs);
@@ -57,6 +61,7 @@
     saveSettings({ theme: dark ? 'light' : 'dark' }); applyTheme();
   });
   $('#set-theme').addEventListener('change', (e) => { saveSettings({ theme: e.target.value }); applyTheme(); });
+  $('#set-quiz-mode').addEventListener('change', (e) => { saveSettings({ quizMode: e.target.value === 'voice' ? 'voice' : 'normal' }); if (quiz.questions.length && quiz.index < quiz.questions.length) renderQuiz(); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (settings().theme === 'system') applyTheme(); });
 
   // ---------- navigation ----------
@@ -88,7 +93,7 @@
     const current = showSub(tab, sub);
     try {
       if (tab === 'dashboard') renderDashboard();
-      else if (tab === 'study') { if (current === 'quiz') (quiz.questions.length ? renderQuiz() : startQuiz()); else renderStudy(); }
+      else if (tab === 'study') { if (current === 'quiz') renderQuiz(); else renderStudy(); }
       else if (tab === 'rides') { if (current === 'history') renderRides(); else renderRideIdle(); }
       else if (tab === 'planner') { if (current === 'school') window.KB_TIMETABLE?.refresh(); else window.KB_TODAY?.refresh(); }
       else if (tab === 'admin') window.KB_ADMIN?.refresh();
@@ -397,6 +402,44 @@
     }
   });
 
+  // ---------- study statistics (ported from the Android StudyHub) ----------
+  const getStats = () => read(K.stats, { days: {}, goal: 10, totalAnswers: 0, totalCorrect: 0, sessions: 0, perfectSessions: 0 });
+  function statsDayKey(date) { return dayKey(date.getTime()); }
+  function recordStudyAnswer(correct) {
+    const s = getStats(), key = dayKey(Date.now()), day = s.days[key] || { answers: 0, correct: 0 };
+    day.answers++; if (correct) day.correct++;
+    s.days[key] = day; s.totalAnswers++; if (correct) s.totalCorrect++;
+    const oldKeys = Object.keys(s.days).sort(); if (oldKeys.length > 400) oldKeys.slice(0, oldKeys.length - 400).forEach((k) => delete s.days[k]);
+    write(K.stats, s); renderStudyStats();
+  }
+  function recordStudySession(answered, correct) {
+    if (!answered) return;
+    const s = getStats(); s.sessions = (s.sessions || 0) + 1;
+    if (answered >= 3 && answered === correct) s.perfectSessions = (s.perfectSessions || 0) + 1;
+    write(K.stats, s); renderStudyStats();
+  }
+  function studyStreak(s, best = false) {
+    const studied = new Set(Object.keys(s.days).filter((k) => (s.days[k]?.answers || 0) > 0));
+    const today = new Date(), todayKey = dayKey(today.getTime());
+    let current = 0, cursor = new Date(today); cursor.setHours(0,0,0,0);
+    if (!studied.has(todayKey)) cursor.setDate(cursor.getDate() - 1);
+    while (studied.has(dayKey(cursor.getTime()))) { current++; cursor.setDate(cursor.getDate() - 1); }
+    if (!best) return current;
+    let longest = 0, run = 0, previous = null;
+    for (const k of [...studied].sort()) { const d = new Date(k + 'T00:00:00'); if (previous) { const delta = (d - previous) / 86400000; run = delta === 1 ? run + 1 : 1; } else run = 1; longest = Math.max(longest, run); previous = d; }
+    return longest;
+  }
+  function renderStudyStats() {
+    const s = getStats(), today = s.days[dayKey(Date.now())] || { answers: 0, correct: 0 }, goal = Math.max(1, Number(s.goal) || 10);
+    const set = (id, value) => { const el = $(id); if (el) el.textContent = value; };
+    set('#study-streak', String(studyStreak(s))); set('#study-today', String(today.answers)); set('#study-total', String(s.totalAnswers || 0));
+    set('#study-accuracy', `${s.totalAnswers ? Math.round((s.totalCorrect || 0) / s.totalAnswers * 100) : 0}% accuracy`);
+    set('#study-goal-label', `${today.answers} / ${goal}`);
+    const bar = $('#study-goal-bar'); if (bar) bar.style.width = `${Math.min(100, today.answers / goal * 100)}%`;
+    const buttons = $('#study-goal-buttons'); if (buttons) buttons.innerHTML = [5,10,15,20].map((n) => `<button class="filter ${n === goal ? 'on' : ''}" data-study-goal="${n}">${n}/day</button>`).join('');
+    const week = $('#study-week'); if (week) { const days = []; for (let i=6;i>=0;i--) { const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-i); const key=dayKey(d.getTime()); days.push({ label:d.toLocaleDateString(undefined,{weekday:'short'}), count:s.days[key]?.answers||0 }); } const max=Math.max(1,...days.map(d=>d.count)); week.innerHTML=days.map(d=>`<div class="study-day"><span>${esc(d.label)}</span><div class="study-day-track"><i style="width:${Math.max(d.count ? 4 : 0, d.count/max*100)}%"></i></div><b>${d.count}</b></div>`).join(''); }
+  }
+  $('#study-goal-buttons')?.addEventListener('click', (e) => { const b=e.target.closest('[data-study-goal]'); if(!b) return; const s=getStats(); s.goal=Number(b.dataset.studyGoal); write(K.stats,s); renderStudyStats(); });
   // ---------- study ----------
   let studyCard = null, studyTopic = 'All';
   const getBoxes = () => read(K.study, {});
@@ -405,7 +448,7 @@
   const deck = () => activeCards().filter((c) => studyTopic === 'All' || c.topic === studyTopic);
 
   function renderStudy() {
-    studyBanner();
+    studyBanner(); renderStudyStats();
     const b = getBoxes(), cards = deck();
     const mastered = cards.filter((c) => boxOf(b, c.id) >= MAX_BOX).length;
     $('#study-progress-label').textContent = `${mastered} of ${cards.length} mastered`;
@@ -418,8 +461,8 @@
     $('.flash-actions').classList.toggle('hidden', done);
     $('.flashwrap').classList.toggle('hidden', done);
     if (done) return;
-    $('#flash-front').innerHTML = M.html(studyCard.front);
-    $('#flash-back').innerHTML = M.html(studyCard.back);
+    $('#flash-front').innerHTML = mathText(studyCard.front, studyCard.topic);
+    $('#flash-back').innerHTML = mathText(studyCard.back, studyCard.topic);
     $('#flash').classList.remove('flipped');
     $('#show-btn').classList.remove('hidden');
     $('#grade-btns').classList.add('hidden');
@@ -433,7 +476,7 @@
   function grade(gotIt) {
     const b = getBoxes();
     b[studyCard.id] = gotIt ? Math.min(MAX_BOX, boxOf(b, studyCard.id) + 1) : 1;
-    write(K.study, b); renderStudy();
+    write(K.study, b); recordStudyAnswer(gotIt); renderStudy();
   }
   $('#study-filters').addEventListener('click', (e) => { const t = e.target.closest('[data-topic]'); if (t) { studyTopic = t.dataset.topic; renderStudy(); } });
   $('#flash').addEventListener('click', () => studyCard && flip());
@@ -443,109 +486,320 @@
   $('#again-btn').addEventListener('click', () => grade(false));
   $('#reset-study').addEventListener('click', () => { const b = getBoxes(); deck().forEach((c) => delete b[c.id]); write(K.study, b); renderStudy(); });
 
-  // ---------- quiz: multiple choice, fill in the gaps, solve it yourself ----------
-  // A question is one of: choice (default), { type: 'gap' } or { type: 'solve' }. Maths in the text is written $x^2$ (see math.js).
-  let quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [], reveal: null };
-  let qTimer = null, qLeft = 0, qTotal = QUIZ_SECONDS;
+  // ---------- quiz voice playback (ported from the native Cycling Quiz) ----------
+  let quizAudio = null, quizAudioUrl = null;
+  function stopQuizVoice() {
+    if (quiz?.recognition) { try { quiz.recognition.abort(); } catch { /* ignore */ } quiz.recognition = null; }
+    if (quizAudio) { quizAudio.pause(); quizAudio.src = ''; quizAudio = null; }
+    if (quizAudioUrl) { URL.revokeObjectURL(quizAudioUrl); quizAudioUrl = null; }
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+  }
+  async function readQuizQuestion(q) {
+    const button = $('#quiz-listen'); if (!button) return;
+    stopQuizVoice(); stopQuizTimer(); button.disabled = true; button.textContent = 'Preparing voice…';
+    const spoken = `${q.q}. ${q.options.map((o, i) => `${'ABCD'[i] || i + 1}. ${o}`).join('. ')}`;
+    const lang = /english|englisch/i.test(q.subject || '') ? 'en-GB' : 'de-DE';
+    try {
+      const session = sbSession();
+      if (!session?.access_token) throw new Error('No signed-in session for server voice.');
+      const res = await fetch(`${SB.url}/functions/v1/quiz-voice`, { method: 'POST', headers: { apikey: SB.key, Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: spoken, lang }) });
+      if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.reason || data.error || `Voice server HTTP ${res.status}`); }
+      const blob = await res.blob(); quizAudioUrl = URL.createObjectURL(blob); quizAudio = new Audio(quizAudioUrl);
+      button.textContent = 'Playing…';
+      await quizAudio.play();
+      quizAudio.onended = () => { stopQuizVoice(); button.disabled = false; button.textContent = 'Listen again'; if (!quiz.answered) startQuestionTimer(); };
+    } catch (error) {
+      stopQuizVoice();
+      // If the server voice is unavailable, use the device's speech engine instead of blocking the quiz.
+      if ('speechSynthesis' in window) {
+        const utterance = new SpeechSynthesisUtterance(spoken); utterance.lang = lang;
+        button.textContent = 'Device voice…';
+        utterance.onend = () => { button.disabled = false; button.textContent = 'Listen again'; if (!quiz.answered) startQuestionTimer(); };
+        utterance.onerror = () => { button.disabled = false; button.textContent = 'Listen'; if (!quiz.answered) startQuestionTimer(); };
+        speechSynthesis.speak(utterance);
+      } else {
+        button.disabled = false; button.textContent = 'Listen'; $('#quiz-banner').textContent = `Voice unavailable: ${error.message}`; if (!quiz.answered) startQuestionTimer();
+      }
+    }
+  }
 
-  const timerBar = () => $('#quiz-timer').parentElement;
-  const nextLabel = (total) => (quiz.index + 1 === total ? 'See result' : 'Next question');
-  const say = (id, text, good) => { const el = $(id); if (el) { el.textContent = text; el.className = `feedback ${good ? 'good' : 'bad'}`; } };
+  // ---------- quiz with timer ----------
+  let quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [] };
+  let qTimer = null, qLeft = 0;
 
-  function startQuiz(questions = activeQuiz()) {
-    quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions, reveal: null };
+  function startQuiz(questions = activeQuiz(), subject = null) {
+    stopQuizTimer(); stopQuizVoice();
+    quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions, subject, statsSessionLogged: false };
     renderQuiz();
   }
 
-  function stopQuizTimer() { clearInterval(qTimer); qTimer = null; }
-  // seconds = 0 means "no timer" (solve-it-yourself tasks).
-  function startQuestionTimer(seconds) {
-    stopQuizTimer();
-    timerBar().classList.toggle('hidden', !seconds);
-    if (!seconds) return;
-    qTotal = seconds; qLeft = seconds;
-    updateQuizTimer();
-    qTimer = setInterval(() => {
-      qLeft -= 0.1;
-      if (qLeft <= 0) { stopQuizTimer(); timeUp(); return; }
-      updateQuizTimer();
-    }, 100);
-  }
-  function updateQuizTimer() { $('#quiz-timer').style.width = `${Math.max(0, qLeft / qTotal * 100)}%`; }
-  function timeUp() {
-    const q = quiz.questions[quiz.index];
-    if (!q || quiz.answered) return;
-    if (q.type === 'gap') checkGap(true); else answer(-1);
+  function availableQuizSubjects() {
+    const source = activeQuiz();
+    const names = remote.examList.length ? remote.examList.map((e) => e.subject) : source.map((q) => q.subject || 'Cycling');
+    return [...new Set(names.map((name) => tidy(name) || 'Other'))].sort((a, b) => a.localeCompare(b));
   }
 
-  // Scores the question once, whatever its type.
-  function settle(correct) {
-    if (quiz.answered) return;
-    stopQuizTimer();
-    quiz.answered = true;
-    const q = quiz.questions[quiz.index];
-    if (correct) quiz.score++; else quiz.wrong.push(q);
-    reportAnswer(q.qid, correct);
-    $('#quiz-score').textContent = `Score ${quiz.score}`;
-  }
-
-  function bindNext() {
-    $('#next-q').addEventListener('click', () => {
-      if (!quiz.answered) return;
-      quiz.index++; quiz.answered = false; quiz.picked = null; quiz.reveal = null;
-      renderQuiz();
+  function withWhiteboardPractice(questions, subject) {
+    if (!/mathe|math|algebra/i.test(subject)) return questions;
+    const current = questions.filter((q) => q.kind === 'solve').length;
+    const target = Math.min(6, Math.max(3, Math.ceil(questions.length * 0.2)));
+    const needed = Math.max(0, target - current);
+    if (!needed) return questions;
+    const examId = questions.find((q) => q.examId)?.examId;
+    const practice = [
+      { q: 'Löse x^2 - 5x + 6 = 0.', answer: '$x_1 = 2, x_2 = 3$', accept: ['2;3'], steps: ['$x^2 - 5x + 6 = 0$', '$(x - 2)(x - 3) = 0$', '$x_1 = 2$ oder $x_2 = 3$'], explain: 'Setze beide Faktoren gleich null.' },
+      { q: 'Löse x^2 + 2x - 8 = 0.', answer: '$x_1 = -4, x_2 = 2$', accept: ['-4;2', '2;-4'], steps: ['$x^2 + 2x - 8 = 0$', '$(x + 4)(x - 2) = 0$', '$x_1 = -4$ oder $x_2 = 2$'], explain: 'Faktorisiere und löse beide Faktoren.' },
+      { q: 'Bestimme den Scheitelpunkt von y = x^2 - 6x + 5.', answer: '$S(3|-4)$', steps: ['$x_S = -b/(2a) = 3$', '$y_S = 3^2 - 6·3 + 5 = -4$', '$S(3|-4)$'], explain: 'Berechne x und y des Scheitelpunkts.' },
+      { q: 'Löse 3(x - 2) = 12.', answer: '$x = 6$', accept: ['6'], steps: ['$3(x - 2) = 12$', '$x - 2 = 4$', '$x = 6$'], explain: 'Teile durch 3 und addiere 2.' },
+      { q: 'Bestimme die Nullstellen von f(x) = -x^2 + 4x + 5.', answer: '$x_1 = -1, x_2 = 5$', accept: ['-1;5', '5;-1'], steps: ['$-x^2 + 4x + 5 = 0$', '$x^2 - 4x - 5 = 0$', '$(x + 1)(x - 5) = 0$', '$x_1 = -1$ oder $x_2 = 5$'], explain: 'Multipliziere mit -1 und faktorisiere.' },
+      { q: 'Löse x^2 - 9 = 0.', answer: '$x_1 = -3, x_2 = 3$', accept: ['-3;3', '3;-3'], steps: ['$x^2 = 9$', '$x = ±sqrt(9)$', '$x_1 = -3$ oder $x_2 = 3$'], explain: 'Beim Wurzelziehen beide Vorzeichen beachten.' },
+    ];
+    const result = [];
+    const interval = Math.max(1, Math.ceil(questions.length / (needed + 1)));
+    let added = 0;
+    const addPractice = () => {
+      result.push({ ...practice[added], q: 'Whiteboard-Übung: ' + practice[added].q, kind: 'solve', subject, qid: null, examId });
+      added++;
+    };
+    questions.forEach((question, index) => {
+      result.push(question);
+      if (added < needed && ((index + 1) % interval === 0 || index === questions.length - 1)) addPractice();
     });
+    while (added < needed) addPractice();
+    return result;
   }
+
+  function startQuizForSubject(subject) {
+    const questions = activeQuiz().filter((q) => (q.subject || 'Cycling') === subject);
+    if (!questions.length) {
+      const box = $('#quiz-subjects');
+      box.innerHTML = `<div class="panel empty"><h2>${esc(subject)}</h2><p class="muted">There aren't any answerable questions for this subject yet. Add test content or generate questions first.</p><button class="btn" id="back-to-subjects">Back to subjects</button></div>`;
+      $('#back-to-subjects').onclick = renderQuizSubjects;
+      return;
+    }
+    startQuiz(withWhiteboardPractice(questions, subject), subject);
+  }
+
+  function renderQuizSubjects() {
+    stopQuizTimer(); stopQuizVoice();
+    const box = $('#quiz-subjects');
+    $('#quiz-session-panel').classList.add('hidden');
+    box.classList.remove('hidden');
+    const subjects = availableQuizSubjects();
+    if (!subjects.length) { box.innerHTML = '<div class="panel empty"><h2>No subjects yet</h2><p class="muted">Sign in to load your school tests, or add demo questions.</p></div>'; return; }
+    box.innerHTML = '<div class="head"><h2>Choose a subject</h2><small class="muted">Tap to start a test</small></div>' + subjects.map((subject) => {
+      const count = activeQuiz().filter((q) => (q.subject || 'Cycling') === subject).length;
+      const examCount = remote.examList.filter((e) => e.subject === subject).length;
+      return `<button class="subject-test-card" type="button" data-test-subject="${esc(subject)}" style="--subj:${esc(subjectColor(subject))}"><span class="subject-test-dot"></span><span class="subject-test-copy"><b>${esc(subject)}</b><small>${count ? `${count} questions ready` : examCount ? 'Test exists · questions not ready yet' : 'Practice questions'}</small></span><span class="subject-test-arrow">→</span></button>`;
+    }).join('');
+    box.querySelectorAll('[data-test-subject]').forEach((button) => button.addEventListener('click', () => startQuizForSubject(button.dataset.testSubject)));
+  }
+
+  function stopQuizTimer() { clearInterval(qTimer); qTimer = null; }
+  function startQuestionTimer() { stopQuizTimer(); qLeft = 0; updateQuizTimer(); }
+  function updateQuizTimer() { const bar = $('#quiz-timer'); if (bar) bar.style.width = `${Math.max(0, qLeft / QUIZ_SECONDS * 100)}%`; }
 
   function renderQuiz() {
     quizBanner();
     const qs = quiz.questions, total = qs.length, body = $('#quiz-body');
-    $('#quiz-progress').textContent = quiz.index >= total ? 'Finished' : `Question ${quiz.index + 1} of ${total}`;
+    if (!total || !quiz.subject) { body.innerHTML = ''; renderQuizSubjects(); return; }
+    $('#quiz-subjects').classList.add('hidden');
+    $('#quiz-session-panel').classList.remove('hidden');
+    $('#quiz-mode-note').textContent = settings().quizMode === 'voice' ? 'Voice mode for multiple-choice questions. Written maths tasks use the whiteboard.' : 'Normal test · take your time.';
+    $('#quiz-progress').textContent = quiz.index >= total ? 'Finished' : `${quiz.subject} · Question ${quiz.index + 1} of ${total}`;
     $('#quiz-score').textContent = `Score ${quiz.score}`;
     $('#quiz-bar').style.width = `${total ? quiz.index / total * 100 : 0}%`;
-    if (!total) { stopQuizTimer(); body.innerHTML = '<div class="panel empty"><h2>No questions</h2><p class="muted">Add questions in data/content.js.</p></div>'; return; }
-
     if (quiz.index >= total) {
-      stopQuizTimer(); timerBar().classList.remove('hidden'); $('#quiz-timer').style.width = '0%';
+      stopQuizTimer(); updateQuizTimer();
+      if (!quiz.statsSessionLogged) { recordStudySession(quiz.index, quiz.score); quiz.statsSessionLogged = true; }
       const pct = Math.round(quiz.score / total * 100);
       body.innerHTML = `<div class="panel done"><span class="label">Result</span><div class="score-big">${quiz.score}/${total}</div>
         <p class="muted">${pct >= 80 ? 'Strong round.' : pct >= 50 ? 'Solid. Review the misses.' : 'Keep going, repetition works.'}</p>
         <div class="row" style="justify-content:center;flex-wrap:wrap">
           ${quiz.wrong.length ? '<button class="btn primary" id="retry-wrong">Retry missed</button>' : ''}
-          <button class="btn" id="restart-quiz">Start over</button></div></div>`;
-      $('#restart-quiz').addEventListener('click', () => startQuiz());
-      $('#retry-wrong')?.addEventListener('click', () => startQuiz(quiz.wrong.slice()));
+          <button class="btn" id="restart-quiz">Start over</button><button class="btn" id="choose-subject">Choose subject</button></div></div>`;
+      $('#restart-quiz').addEventListener('click', () => startQuiz(quiz.questions, quiz.subject));
+      $('#choose-subject').addEventListener('click', () => { quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [], subject: null }; renderQuiz(); });
+      $('#retry-wrong')?.addEventListener('click', () => startQuiz(quiz.wrong.slice(), quiz.subject));
       return;
     }
-
-    const q = qs[quiz.index];
-    if (q.type === 'gap') renderGap(q, total, body);
-    else if (q.type === 'solve') renderSolve(q, total, body);
-    else renderChoice(q, total, body);
-  }
-
-  // --- multiple choice ---
-  function renderChoice(q, total, body) {
+    const q = qs[quiz.index], isChoice = !q.kind || q.kind === 'choice';
+    const voiceMode = settings().quizMode === 'voice' && isChoice;
+    const prompt = mathText(q.q, q.subject || quiz.subject);
+    let controls = '';
+    if (isChoice) {
+      controls = voiceMode
+        ? `<button class="btn small" id="quiz-listen" type="button">Read question aloud</button><button class="btn primary wide" id="quiz-speak-answer" type="button">Speak your answer</button><p class="muted small" id="voice-answer-status">Say A, B, C or D, or speak the answer text.</p>`
+        : `<div class="quiz-answer-options">${q.options.map((o, i) => `<button class="opt" type="button" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${mathAnswer(o)}</span></button>`).join('')}</div>`;
+    } else if (q.kind === 'gap') {
+      const parts = q.q.split('___');
+      const sentence = parts.map((part, i) => `${mathText(part, q.subject)}${i < parts.length - 1 ? `<input class="gap-input" data-gap-answer="${i}" aria-label="Blank ${i + 1}" autocomplete="off" ${quiz.answered ? 'disabled' : ''}>` : ''}`).join('');
+      controls = `<form id="quiz-gap-form" class="gap-form"><div class="gap-sentence">${sentence}</div><button class="btn primary wide" id="quiz-submit-gap" type="button" ${quiz.answered ? 'disabled' : ''}>Check answers</button></form>`;
+    } else if (q.kind === 'solve') {
+      controls = `<form id="quiz-solve-form" class="solve-form">
+        <p class="muted small">Draw your equation and each step. The AI will check the image and point out the first step that needs fixing.</p>
+        <div class="whiteboard-wrap">
+          <div class="whiteboard-head"><b>Working / whiteboard</b><span class="muted small">Draw with finger, mouse or stylus</span></div>
+          <canvas id="work-canvas" class="work-canvas" width="1200" height="620" aria-label="Maths working whiteboard"></canvas>
+          <div class="whiteboard-tools"><button class="btn small on" id="board-pen" type="button" aria-pressed="true">Pencil</button><button class="btn small" id="board-eraser" type="button" aria-pressed="false">Eraser</button><button class="btn small" id="board-clear" type="button">Clear</button></div>
+        </div>
+        <button class="btn primary wide" id="quiz-submit-solve" type="button" ${quiz.answered ? 'disabled' : ''}>Check my working</button>
+      </form>`;
+    }
     body.innerHTML = `<div class="panel">
-      <p class="q-text">${M.html(q.q)}</p>
-      <div>${q.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="letter">${'ABCD'[i] ?? i + 1}</span><span>${M.html(o)}</span></button>`).join('')}</div>
+      <div class="head"><small class="muted">${esc(q.subject || quiz.subject || '')}</small><small class="muted">Question ${quiz.index + 1} / ${total}</small></div>
+      <div class="q-text">${prompt}</div>${controls}
       <p class="feedback" id="feedback"></p>
-      <div class="explain" id="explain"></div>
-      <button class="btn primary wide" id="next-q" ${quiz.answered ? '' : 'disabled'}>${nextLabel(total)}</button>
+      <button class="btn primary wide" type="button" id="next-q">${quiz.index + 1 === total ? (quiz.answered ? 'See result' : 'Skip to result') : (quiz.answered ? 'Next question' : 'Skip question')}</button><button class="btn small" id="leave-test" type="button">Back to subjects</button>
     </div>`;
-    $$('#quiz-body .opt').forEach((b) => b.addEventListener('click', () => answer(Number(b.dataset.i))));
-    bindNext();
-    if (quiz.answered) { timerBar().classList.remove('hidden'); markAnswer(quiz.picked); }
-    else startQuestionTimer(QUIZ_SECONDS);
+    if (isChoice && voiceMode) { $('#quiz-listen')?.addEventListener('click', () => readQuizQuestion(q)); $('#quiz-speak-answer')?.addEventListener('click', () => listenForQuizAnswer(q)); }
+    else if (isChoice) { $$('#quiz-body .opt').forEach((b) => { b.onclick = () => answer(Number(b.dataset.i)); }); }
+    else if (q.kind === 'gap') { const submit = $('#quiz-submit-gap'); if (submit) submit.onclick = () => submitGapAnswer(q); }
+    else if (q.kind === 'solve') { setupWorkBoard(); const submit = $('#quiz-submit-solve'); if (submit) submit.onclick = () => submitSolveAnswer(q); }
+    $('#next-q').addEventListener('click', () => {
+      if (!quiz.answered) {
+        const skipped = quiz.questions[quiz.index];
+        if (skipped) {
+          quiz.wrong.push(skipped);
+          try { recordStudyAnswer(false); } catch (error) { console.warn('Could not update study statistics', error); }
+          try { reportAnswer(skipped.qid, false); } catch (error) { console.warn('Could not report skipped question', error); }
+        }
+        stopQuizTimer(); stopQuizVoice();
+      }
+      quiz.index++; quiz.answered = false; quiz.picked = null; quiz.feedback = ''; quiz.listening = false; renderQuiz();
+    });
+    $('#leave-test').addEventListener('click', () => { quiz = { index: 0, score: 0, answered: false, picked: null, wrong: [], questions: [], subject: null }; renderQuiz(); });
+    if (quiz.answered) { if (isChoice) markAnswer(quiz.picked); else markWrittenFeedback(); }
   }
 
   function answer(i) {
-    if (quiz.answered) return;
+    if (quiz.answered || !Number.isInteger(i)) return;
     const q = quiz.questions[quiz.index];
-    quiz.picked = i;
-    settle(i === q.answer);
-    markAnswer(i);
-    $('#next-q').disabled = false;
+    if (!q || !Array.isArray(q.options) || i < 0 || i >= q.options.length) {
+      const fb = $('#feedback'); if (fb) { fb.textContent = 'I could not match that text to an option. Please choose one of the answers above.'; fb.className = 'feedback bad'; }
+      return;
+    }
+    stopQuizTimer(); stopQuizVoice();
+    quiz.answered = true; quiz.picked = i;
+    const correct = i === q.answer;
+    if (correct) quiz.score++; else quiz.wrong.push(q);
+    const next = $('#next-q'); if (next) next.disabled = false;
+    try { markAnswer(i); } catch (error) { const fb = $('#feedback'); if (fb) fb.textContent = correct ? 'Correct.' : ('Not quite. Correct answer: ' + q.options[q.answer]); }
+    try { recordStudyAnswer(correct); } catch (error) { console.warn('Could not update study statistics', error); }
+    try { reportAnswer(q.qid, correct); } catch (error) { console.warn('Could not report test answer', error); }
+  }
+
+  function refreshQuizNavigation() {
+    const next = $('#next-q'); if (!next) return;
+    const isLast = quiz.index + 1 === quiz.questions.length;
+    next.textContent = isLast
+      ? (quiz.answered ? 'See result' : 'Skip to result')
+      : (quiz.answered ? 'Next question' : 'Skip question');
+  }
+
+  function markWrittenFeedback() {
+    const fb = $('#feedback'); if (!fb) return;
+    fb.innerHTML = mathText(quiz.feedback || '', quiz.subject);
+    fb.className = `feedback ${quiz.picked ? 'good' : 'bad'}`;
+    const next = $('#next-q'); if (next) next.disabled = false;
+    refreshQuizNavigation();
+  }
+  function markWrittenAnswer(correct, feedback) {
+    if (quiz.answered) return;
+    stopQuizTimer(); stopQuizVoice();
+    quiz.answered = true; quiz.picked = Boolean(correct); quiz.feedback = String(feedback || (correct ? 'Correct.' : 'Not quite.'));
+    if (correct) quiz.score++; else quiz.wrong.push(quiz.questions[quiz.index]);
+    const next = $('#next-q'); if (next) next.disabled = false;
+    markWrittenFeedback();
+    try { recordStudyAnswer(Boolean(correct)); } catch (error) { console.warn('Could not update study statistics', error); }
+    try { reportAnswer(quiz.questions[quiz.index].qid, Boolean(correct)); } catch (error) { console.warn('Could not report test answer', error); }
+    $('#quiz-score').textContent = `Score ${quiz.score}`;
+    $('#quiz-submit-solve, #quiz-submit-gap')?.setAttribute('disabled', '');
+    $$('#quiz-body input').forEach((input) => { input.disabled = true; });
+  }
+  function submitGapAnswer(q) {
+    const inputs = $$('#quiz-body [data-gap-answer]'), values = inputs.map((input) => input.value.trim());
+    if (values.some((value) => !value)) { inputs.find((input) => !input.value.trim())?.focus(); return; }
+    const correct = values.length === q.answers.length && values.every((value, i) => MATH.gapMatches(value, q.answers[i]));
+    markWrittenAnswer(correct, correct ? `Correct. ${q.explain || ''}`.trim() : `Not quite. Expected: ${q.answers.join(' · ')}.${q.explain ? ` ${q.explain}` : ''}`);
+  }
+  let workBoard = { canvas: null, context: null, drawing: false, hasInk: false, tool: 'pen' };
+  function setupWorkBoard() {
+    const canvas = $('#work-canvas'); if (!canvas) return;
+    const ctx = canvas.getContext('2d'); workBoard = { canvas, context: ctx, drawing: false, hasInk: false, tool: 'pen' };
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const point = (event) => { const rect = canvas.getBoundingClientRect(); return { x: (event.clientX - rect.left) * canvas.width / rect.width, y: (event.clientY - rect.top) * canvas.height / rect.height }; };
+    const setTool = (tool) => {
+      workBoard.tool = tool;
+      $('#board-pen').classList.toggle('on', tool === 'pen'); $('#board-pen').setAttribute('aria-pressed', String(tool === 'pen'));
+      $('#board-eraser').classList.toggle('on', tool === 'eraser'); $('#board-eraser').setAttribute('aria-pressed', String(tool === 'eraser'));
+    };
+    canvas.addEventListener('pointerdown', (event) => {
+      event.preventDefault(); canvas.setPointerCapture(event.pointerId); workBoard.drawing = true;
+      const p = point(event); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + .1, p.y + .1);
+      ctx.lineWidth = (workBoard.tool === 'eraser' ? 18 : 3) * canvas.width / canvas.getBoundingClientRect().width;
+      ctx.strokeStyle = workBoard.tool === 'eraser' ? '#fff' : '#202020'; ctx.stroke();
+      if (workBoard.tool === 'pen') workBoard.hasInk = true;
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      if (!workBoard.drawing) return; event.preventDefault(); const p = point(event);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.lineWidth = (workBoard.tool === 'eraser' ? 18 : 3) * canvas.width / canvas.getBoundingClientRect().width;
+      ctx.strokeStyle = workBoard.tool === 'eraser' ? '#fff' : '#202020'; ctx.lineTo(p.x, p.y); ctx.stroke();
+      if (workBoard.tool === 'pen') workBoard.hasInk = true;
+    });
+    const stop = () => { workBoard.drawing = false; ctx.globalCompositeOperation = 'source-over'; };
+    canvas.addEventListener('pointerup', stop); canvas.addEventListener('pointercancel', stop); canvas.addEventListener('lostpointercapture', stop);
+    $('#board-pen').addEventListener('click', () => setTool('pen'));
+    $('#board-eraser').addEventListener('click', () => setTool('eraser'));
+    $('#board-clear').addEventListener('click', () => { ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); workBoard.hasInk = false; });
+  }
+  async function submitSolveAnswer(q) {
+    const answer = '';
+    const imageData = workBoard.hasInk && workBoard.canvas ? workBoard.canvas.toDataURL('image/jpeg', 0.72) : '';
+    if (!imageData) { $('#feedback').textContent = 'Draw your working on the whiteboard before asking for a check.'; return; }
+    if (!imageData && answer && q.accept?.length && MATH.solveMatches(answer, q.accept)) { markWrittenAnswer(true, `Correct. ${q.explain || ''}`.trim()); return; }
+    if (!q.examId || !sbSignedIn()) { $('#feedback').textContent = 'Sign in is required for AI marking. Your answer is still here — sign in and submit again.'; return; }
+    const submit = $('#quiz-submit-solve'); if (submit) { submit.disabled = true; submit.textContent = 'Checking your work…'; }
+    try {
+      let result;
+      if (imageData) {
+        const response = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { action: 'grade_image', exam_id: q.examId, question: q.q, answer, reference: [q.answer, q.steps?.length ? `Suggested steps: ${q.steps.join(' → ')}` : '', q.explain].filter(Boolean).join('\n'), subject: q.subject, image_data: imageData } });
+        result = response?.result;
+      } else {
+        const response = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { action: 'grade', exam_id: q.examId, answers: [{ id: 'current', question: q.q, answer, reference: q.answer, kind: 'written' }] } });
+        result = response?.results?.[0];
+      }
+      if (!result) throw new Error('The AI did not return feedback.');
+      const points = Number(result.points ?? 0), correct = typeof result.correct === 'boolean' ? result.correct : points >= 0.75;
+      markWrittenAnswer(correct, [result.feedback, result.next_hint].filter(Boolean).join(' ') || (correct ? 'Correct.' : 'Review the steps and try again.'));
+    } catch (error) {
+      if (submit) { submit.disabled = false; submit.textContent = 'Try checking again'; }
+      $('#feedback').textContent = `Could not check the work: ${error.message}`;
+    }
+  }
+
+  function normaliseAnswer(value) { return String(value || '').toLocaleLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
+  function answerIndexFromSpeech(value, q) {
+    const spoken = normaliseAnswer(value), letter = spoken.match(/^(?:option )?([abcd])(?: option)?$/);
+    if (letter) return 'abcd'.indexOf(letter[1]);
+    const matches = q.options.map((option, i) => ({ i, text: normaliseAnswer(option) })).filter((x) => x.text && (spoken === x.text || spoken.includes(x.text) || x.text.includes(spoken)));
+    return matches.length === 1 ? matches[0].i : -1;
+  }
+  function listenForQuizAnswer(q) {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition, status = $('#voice-answer-status'), button = $('#quiz-speak-answer');
+    if (!SpeechRecognition) { if (status) status.textContent = 'Speech recognition is not supported in this browser. Switch to Normal test in Settings.'; return; }
+    stopQuizVoice(); const recognition = new SpeechRecognition();
+    recognition.lang = /english|englisch/i.test(q.subject || '') ? 'en-GB' : 'de-DE'; recognition.interimResults = false; recognition.maxAlternatives = 3;
+    quiz.recognition = recognition; quiz.listening = true; button.disabled = true; button.textContent = 'Listening…';
+    if (status) status.textContent = 'Listening. Say the option letter or the answer.';
+    recognition.onresult = (event) => { const transcript = [...event.results[0]].map((result) => result.transcript).join(' '), index = answerIndexFromSpeech(transcript, q);
+      if (index >= 0) answer(index); else { quiz.listening = false; button.disabled = false; button.textContent = 'Try speaking again'; if (status) status.textContent = `I heard “${transcript}”, but couldn't match it to one option. Try saying A, B, C or D.`; }
+    };
+    recognition.onerror = (event) => { quiz.listening = false; button.disabled = false; button.textContent = 'Try again'; if (status) status.textContent = `Voice input error: ${event.error}. You can switch to Normal test in Settings.`; };
+    recognition.onend = () => { if (!quiz.answered) { quiz.listening = false; button.disabled = false; if (button.textContent === 'Listening…') button.textContent = 'Speak your answer'; } };
+    recognition.start();
   }
 
   function markAnswer(i) {
@@ -555,123 +809,12 @@
       if (idx === q.answer) b.classList.add('right');
       if (idx === i && i !== q.answer) b.classList.add('wrong');
     });
-    say('#feedback', i === q.answer ? 'Correct.' : i === -1 ? `Time's up. The answer is ${'ABCD'[q.answer]}.` : `Not quite. The answer is ${'ABCD'[q.answer]}.`, i === q.answer);
-    $('#explain').innerHTML = q.explain ? M.html(q.explain) : '';
+    const fb = $('#feedback');
+    fb.innerHTML = mathText(i === q.answer ? `Correct. ${q.explain || ''}`.trim() : `Not quite. The correct answer is ${q.options[q.answer]}.${q.explain ? ` ${q.explain}` : ''}`, q.subject || quiz.subject);
+    fb.className = `feedback ${i === q.answer ? 'good' : 'bad'}`;
     $('#quiz-score').textContent = `Score ${quiz.score}`;
-  }
-
-  // --- fill in the gaps ---
-  // A blank written inside a formula, like "$x^2 - ___ = 0$", is split so the input sits between two formulas.
-  function gapSegments(q) {
-    const text = q.text.replace(/\$([^$]*___[^$]*)\$/g, (m, inner) =>
-      inner.split('___').map((p) => (p.trim() ? `$${p.trim()}$` : '')).join('___'));
-    return text.split('___');
-  }
-
-  function renderGap(q, total, body) {
-    const parts = gapSegments(q);
-    const done = quiz.answered;
-    const typed = quiz.reveal?.inputs || [];
-    const marks = quiz.reveal?.marks || [];
-    body.innerHTML = `<div class="panel">
-      <span class="label">Fill in the gaps</span>
-      <p class="q-text gap-text">${parts.map((p, i) => M.html(p) + (i < parts.length - 1
-        ? `<input class="gap-input ${done ? (marks[i] ? 'right' : 'wrong') : ''}" data-gap="${i}" value="${esc(typed[i] || '')}" ${done ? 'disabled' : ''} autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Blank ${i + 1}">`
-        : '')).join('')}</p>
-      <p class="feedback" id="feedback"></p>
-      <div id="reveal"></div>
-      <button class="btn primary wide ${done ? 'hidden' : ''}" id="gap-check">Check</button>
-      <button class="btn primary wide ${done ? '' : 'hidden'}" id="next-q">${nextLabel(total)}</button>
-    </div>`;
-    $('#gap-check').addEventListener('click', () => checkGap(false));
-    $$('#quiz-body .gap-input').forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); checkGap(false); } }));
-    bindNext();
-    if (done) {
-      say('#feedback', quiz.reveal.correct ? 'Correct.' : 'Not quite.', quiz.reveal.correct);
-      $('#reveal').innerHTML = `<p class="muted small"><b>Answer${q.answers.length > 1 ? 's' : ''}:</b> ${q.answers.map((a) => M.answerHtml(a.split('|')[0])).join(' · ')}</p>${q.explain ? `<p class="explain">${M.html(q.explain)}</p>` : ''}`;
-      timerBar().classList.remove('hidden');
-    } else {
-      startQuestionTimer(GAP_SECONDS);
-      $('#quiz-body .gap-input')?.focus();
-    }
-  }
-
-  function checkGap(timedOut) {
-    if (quiz.answered) return;
-    const q = quiz.questions[quiz.index];
-    const inputs = $$('#quiz-body .gap-input').map((el) => el.value.trim());
-    if (!timedOut && inputs.some((v) => !v)) { say('#feedback', 'Fill in every blank first.', false); return; }
-    const marks = q.answers.map((ans, i) => M.gapMatches(inputs[i], ans));
-    const correct = marks.every(Boolean);
-    quiz.reveal = { inputs, marks, correct };
-    settle(correct);
-    renderGap(q, quiz.questions.length, $('#quiz-body'));
-  }
-
-  // --- solve it yourself ---
-  // With accepted answers the typed result is checked automatically; otherwise (or when the check does not match)
-  // the student compares with the solution and grades themselves.
-  function solutionHtml(q) {
-    const steps = (q.steps || []).length ? `<ol class="steps">${q.steps.map((s) => `<li>${M.html(s)}</li>`).join('')}</ol>` : '';
-    return `<div class="solution"><b>Solution:</b> ${M.answerHtml(q.answer)}${steps}${q.explain ? `<p class="explain">${M.html(q.explain)}</p>` : ''}</div>`;
-  }
-
-  function renderSolve(q, total, body) {
-    const done = quiz.answered;
-    const r = quiz.reveal;
-    const auto = Boolean(q.accept && q.accept.length);
-    const locked = done || Boolean(r);
-    body.innerHTML = `<div class="panel">
-      <span class="label">Solve it yourself</span>
-      <p class="q-text">${M.html(q.q)}</p>
-      ${auto
-        ? `<label class="field">Your answer<input id="solve-input" value="${esc(r?.input || '')}" ${locked ? 'disabled' : ''} autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. 2.5   or   2;3"></label>`
-        : '<p class="muted small">Work it out on paper, then check the solution.</p>'}
-      <p class="feedback" id="feedback"></p>
-      <div id="reveal"></div>
-      <div class="row" id="solve-actions"></div>
-      <button class="btn primary wide ${done ? '' : 'hidden'}" id="next-q">${nextLabel(total)}</button>
-    </div>`;
-    startQuestionTimer(0);
-    const actions = $('#solve-actions');
-
-    if (!r) {
-      actions.innerHTML = `${auto ? '<button class="btn primary grow" id="solve-check">Check answer</button>' : ''}<button class="btn grow" id="solve-show">Show solution</button>`;
-      $('#solve-show').addEventListener('click', () => {
-        quiz.reveal = { phase: 'self', input: ($('#solve-input')?.value || '').trim(), mismatch: false };
-        renderSolve(q, total, body);
-      });
-      $('#solve-check')?.addEventListener('click', () => solveCheck(q, total, body));
-      $('#solve-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); solveCheck(q, total, body); } });
-    } else if (!done) {
-      $('#reveal').innerHTML = solutionHtml(q);
-      if (r.mismatch) say('#feedback', 'That does not match the expected answer. Compare it with the solution.', false);
-      actions.innerHTML = `<button class="btn danger grow" id="solve-no">${r.mismatch ? 'I was wrong' : 'Not yet'}</button><button class="btn primary grow" id="solve-yes">${r.mismatch ? 'My answer is equivalent' : 'I got it'}</button>`;
-      $('#solve-yes').addEventListener('click', () => gradeSolve(true, q, total, body));
-      $('#solve-no').addEventListener('click', () => gradeSolve(false, q, total, body));
-    } else {
-      $('#reveal').innerHTML = solutionHtml(q);
-      say('#feedback', r.correct ? 'Correct.' : 'Not this time.', r.correct);
-    }
-    bindNext();
-  }
-
-  function solveCheck(q, total, body) {
-    const input = ($('#solve-input')?.value || '').trim();
-    if (!input) { say('#feedback', 'Type your answer first, or tap Show solution.', false); return; }
-    if (M.solveMatches(input, q.accept)) {
-      quiz.reveal = { phase: 'done', input, correct: true };
-      settle(true);
-    } else {
-      quiz.reveal = { phase: 'self', input, mismatch: true };
-    }
-    renderSolve(q, total, body);
-  }
-
-  function gradeSolve(ok, q, total, body) {
-    quiz.reveal = { ...(quiz.reveal || {}), phase: 'done', correct: ok };
-    settle(ok);
-    renderSolve(q, total, body);
+    updateQuizTimer();
+    refreshQuizNavigation();
   }
 
   // ---------- settings & backup ----------
@@ -715,6 +858,7 @@
     const s = settings();
     $('#set-goal').value = s.goalKm; $('#set-units').value = s.units; $('#set-autopause').checked = s.autoPause;
     $('#set-theme').value = s.theme;
+    $('#set-quiz-mode').value = s.quizMode || 'normal';
     renderAccount();
   }
   $('#set-goal').addEventListener('change', (e) => { const v = Math.max(10, Number(e.target.value) || 100); e.target.value = v; saveSettings({ goalKm: v }); });
@@ -722,27 +866,27 @@
   $('#set-autopause').addEventListener('change', (e) => saveSettings({ autoPause: e.target.checked }));
 
   $('#export-btn').addEventListener('click', () => {
-    download(`kxko-brief-backup-${dayKey(Date.now())}.json`, JSON.stringify({ app: 'kxko-brief', version: 5, exportedAt: new Date().toISOString(), settings: settings(), rides: rides(), study: getBoxes() }, null, 2), 'application/json');
+    download(`kxko-brief-backup-${dayKey(Date.now())}.json`, JSON.stringify({ app: 'kxko-brief', version: 6, exportedAt: new Date().toISOString(), settings: settings(), rides: rides(), study: getBoxes(), studyStats: getStats() }, null, 2), 'application/json');
   });
   $('#import-file').addEventListener('change', async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try {
       const data = JSON.parse(await f.text());
       if (data.app !== 'kxko-brief' || !Array.isArray(data.rides)) throw new Error('not a Kxko Brief backup');
-      saveRides(data.rides); if (data.study) write(K.study, data.study); if (data.settings) write(K.settings, data.settings);
+      saveRides(data.rides); if (data.study) write(K.study, data.study); if (data.studyStats) write(K.stats, data.studyStats); if (data.settings) write(K.settings, data.settings);
       applyTheme(); renderSettings(); alert(`Imported ${data.rides.length} rides.`);
     } catch (err) { alert(`Import failed: ${err.message}`); }
     e.target.value = '';
   });
   $('#wipe-btn').addEventListener('click', () => {
     if (!confirm('Erase all rides, study progress and settings on this device?')) return;
-    [K.rides, K.study, K.settings].forEach((k) => localStorage.removeItem(k));
+    [K.rides, K.study, K.stats, K.settings].forEach((k) => localStorage.removeItem(k));
     applyTheme(); renderSettings(); renderDashboard();
   });
 
   // ---------- offline ----------
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=kb5-v23').catch(() => {});
   }
 
 
@@ -768,7 +912,7 @@
     const res = await fetch(`${SB.url}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;
-    if (!res.ok) { const err = new Error(data?.message || data?.error_description || data?.msg || `HTTP ${res.status}`); err.status = res.status; throw err; }
+    if (!res.ok) { const err = new Error(data?.error || data?.message || data?.error_description || data?.msg || `HTTP ${res.status}`); err.status = res.status; throw err; }
     return data;
   }
 
@@ -797,8 +941,10 @@
       refresh_token: data.refresh_token || prev.refresh_token,
       expires_at: Date.now() + (data.expires_in || 3600) * 1000,
       email: email || prev.email || decodeJwt(access).email || '',
+      user_id: decodeJwt(access).sub || prev.user_id || '',
       role: decodeJwt(access).app_metadata?.role || ''
     });
+    window.KB_SYNC_PHONE_PUSH?.();
   }
 
   async function signIn(email, password) {
@@ -809,23 +955,56 @@
   }
 
   function signOut() {
+    const current = sbSession();
+    if (current?.access_token) window.KxkoPhone?.unregisterDevice?.(current.access_token, SB.key);
     localStorage.removeItem(SESSION_KEY);
     liveLoaded = false;
     remote.status = 'signed-out'; remote.cards = []; remote.quiz = [];
     renderSettings(); renderStudy(); renderQuiz();
   }
 
+  async function generateQuizFromTopics(examId, replace = false) {
+    // The existing Edge Function generates question rows asynchronously from saved exam topics.
+    const started = await sbCall('/functions/v1/exam-quiz', { method: 'POST', body: { exam_id: examId, ...(replace ? { replace: true } : {}) } });
+    if (!started?.success) throw new Error(started?.error || 'AI quiz generation could not start.');
+    const deadline = Date.now() + 120000;
+    while (Date.now() < deadline) {
+      const choices = await sbCall(`/rest/v1/exam_questions?select=id&exam_id=eq.${examId}&kind=eq.choice`);
+      if (choices.length >= 3) return;
+      const stateRows = await sbCall(`/rest/v1/exams?select=quiz_state,quiz_message&id=eq.${examId}`);
+      const state = stateRows[0] || {};
+      if (state.quiz_state === 'error') throw new Error(state.quiz_message || 'AI quiz generation failed.');
+      if (state.quiz_state === 'done') throw new Error('AI finished but produced no multiple-choice questions. Edit the test content and retry.');
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    throw new Error('AI is still generating questions. Reload the quiz in a moment.');
+  }
+
   async function loadLive(force = false) {
     if (!SB.url || !SB.key) { remote.status = 'not-configured'; return; }
-    if (!sbSignedIn()) { remote.status = 'signed-out'; remote.cards = []; remote.quiz = []; return; }
+    if (!sbSignedIn()) { remote.status = 'signed-out'; remote.cards = []; remote.quiz = []; remote.examList = []; return; }
     if (liveLoaded && !force) return;
     remote.status = 'loading';
     try {
-      const today = dayKey(Date.now());
-      const exams = await sbCall(`/rest/v1/exams?select=id,subject,exam_date,topics,round&exam_date=gte.${today}&order=exam_date.asc`);
+      // Keep past exams available for revision instead of silently dropping them after exam day.
+      let exams = await sbCall('/rest/v1/exams?select=id,subject,exam_date,topics,round,quiz_state,quiz_message&order=exam_date.asc');
+      // Generate quiz-ready rows from saved topic content. Maths needs choice rows because the quiz
+      // UI cannot use the solve/gap formats. Retry generation when it has fewer than three choices.
+      for (const exam of exams) {
+        const topics = tidy(exam.topics);
+        if (!topics) continue;
+        const existing = await sbCall(`/rest/v1/exam_questions?select=id,kind&exam_id=eq.${exam.id}`);
+        const usable = existing.filter((r) => ['choice', 'cover', 'match', 'gap', 'solve'].includes(r.kind)).length;
+        const choices = existing.filter((r) => r.kind === 'choice').length;
+        const hasWrittenTasks = existing.some((r) => ['gap', 'solve'].includes(r.kind));
+        const isMath = /math|mathe/i.test(tidy(exam.subject));
+        if (usable === 0 || (isMath && choices < 3 && !hasWrittenTasks)) await generateQuizFromTopics(exam.id);
+      }
+      // Reload after asynchronous generation has completed.
+      exams = await sbCall('/rest/v1/exams?select=id,subject,exam_date,topics,round&order=exam_date.asc');
       remote.exams = exams.length;
       const subjectOf = Object.fromEntries(exams.map((e) => [e.id, tidy(e.subject) || 'Test']));
-      const rows = exams.length ? await sbCall(`/rest/v1/exam_questions?select=id,exam_id,kind,payload&exam_id=in.(${exams.map((e) => e.id).join(',')})`) : [];
+      const rows = exams.length ? await sbCall(`/rest/v1/exam_questions?select=id,exam_id,kind,payload,right_count,wrong_count&exam_id=in.(${exams.map((e) => e.id).join(',')})`) : [];
 
       const cards = [], quiz = [];
       for (const row of rows) {
@@ -839,7 +1018,7 @@
           if (!prompt || !Number.isInteger(p.answer) || p.answer < 0 || p.answer >= raw.length || raw.length < 3) continue;
           const correct = raw[p.answer];
           const options = shuffle([...shuffle(raw.filter((o) => o !== correct)).slice(0, 2), correct]);
-          quiz.push({ qid: row.id, subject, q: prompt, options, answer: options.indexOf(correct), explain: tidy(p.explain) });
+          quiz.push({ qid: row.id, examId: row.exam_id, subject, q: prompt, options, answer: options.indexOf(correct), explain: tidy(p.explain) });
         } else if (row.kind === 'match') {
           const pairs = Array.isArray(p.pairs) ? p.pairs : [];
           const matches = [...new Set(pairs.map((x) => tidy(x?.match)).filter(Boolean))];
@@ -849,32 +1028,20 @@
             const others = matches.filter((m) => m !== match);
             if (others.length < 2) return;
             const options = shuffle([...shuffle(others).slice(0, 2), match]);
-            quiz.push({ qid: row.id, subject, q: `Which explanation fits “${term}”?`, options, answer: options.indexOf(match), explain: tidy(pair.explain) });
+            quiz.push({ qid: row.id, examId: row.exam_id, subject, q: `Which explanation fits “${term}”?`, options, answer: options.indexOf(match), explain: tidy(pair.explain) });
           });
-        } else if (row.kind === 'gap') {
-          // Fill in the blanks: one "___" per blank in the text, one answer per blank.
-          const text = tidy(p.text);
-          const answers = Array.isArray(p.answers) ? p.answers.map((a) => tidy(String(a))) : [];
+               } else if (row.kind === 'gap') {
+          const text = tidy(p.text), answers = Array.isArray(p.answers) ? p.answers.map((a) => tidy(a)).filter(Boolean) : [];
           const blanks = (text.match(/___/g) || []).length;
-          if (text && blanks >= 1 && answers.length === blanks && answers.every(Boolean)) {
-            quiz.push({ qid: row.id, subject, type: 'gap', text, answers, explain: tidy(p.explain) });
-          }
+          if (text && blanks >= 1 && blanks <= 3 && answers.length === blanks) quiz.push({ kind: 'gap', qid: row.id, examId: row.exam_id, subject, q: text, answers, explain: tidy(p.explain) });
         } else if (row.kind === 'solve') {
-          // Solve it yourself: a task, the final answer, optional worked steps and optional auto-check spellings.
-          const question = tidy(p.question), answerText = tidy(p.answer);
-          if (question && answerText) {
-            quiz.push({
-              qid: row.id, subject, type: 'solve', q: question, answer: answerText,
-              steps: Array.isArray(p.steps) ? p.steps.map((s) => tidy(String(s))).filter(Boolean) : [],
-              accept: Array.isArray(p.accept) ? p.accept.map((s) => tidy(String(s))).filter(Boolean) : [],
-              explain: tidy(p.explain)
-            });
-          }
+          const question = tidy(p.question), answer = tidy(p.answer);
+          if (question && answer) quiz.push({ kind: 'solve', qid: row.id, examId: row.exam_id, subject, q: question, answer, accept: Array.isArray(p.accept) ? p.accept.map((a) => tidy(a)).filter(Boolean) : [], steps: Array.isArray(p.steps) ? p.steps.map((s) => tidy(s)).filter(Boolean) : [], explain: tidy(p.explain) });
         }
       }
       remote.examList = exams.map((e) => ({
-        subject: tidy(e.subject) || 'Test', date: e.exam_date, round: e.round, topics: tidy(e.topics),
-        count: rows.filter((r) => r.exam_id === e.id && r.kind).length
+        id: e.id, subject: tidy(e.subject) || 'Test', date: e.exam_date, round: e.round, topics: tidy(e.topics),
+        count: rows.filter((r) => r.exam_id === e.id && ['choice', 'cover', 'match', 'gap', 'solve'].includes(r.kind)).length
       }));
       remote.cards = cards; remote.quiz = quiz;
       remote.status = exams.length ? (quiz.length || cards.length ? 'live' : 'no-questions') : 'no-exams';
@@ -891,19 +1058,9 @@
     sbCall('/rest/v1/rpc/record_exam_answer', { method: 'POST', body: { q_id: qid, was_right: correct } }).catch(() => { /* best effort, like the app */ });
   }
 
-  // Maths demo questions, shown with the demo content so the notation and question types can be tried without a test.
-  const MATH_DEMO = [
-    { subject: 'Maths', q: 'What is the derivative of $x^3$?', options: ['$3x^2$', '$x^2$', '$frac(x^4, 4)$'], answer: 0, explain: 'Power rule: the derivative of $x^n$ is $n*x^(n-1)$, so $x^3$ becomes $3x^2$.' },
-    { subject: 'Maths', type: 'gap', text: 'The solutions of $x^2 = 49$ are $x = 7$ and $x =$ ___.', answers: ['-7'], explain: 'Both $7^2$ and $(-7)^2$ equal 49.' },
-    { subject: 'Maths', type: 'gap', text: '$sqrt(81)$ = ___ and $2^5$ = ___.', answers: ['9', '32'], explain: 'Nine times nine is 81, and $2^5 = 2*2*2*2*2 = 32$.' },
-    { subject: 'Maths', type: 'solve', q: 'Solve $x^2 - 5x + 6 = 0$.', answer: '$x = 2$ or $x = 3$', accept: ['2;3'], steps: ['Factorise: $(x - 2)(x - 3) = 0$', 'A product is zero when one factor is zero: $x - 2 = 0$ or $x - 3 = 0$', 'So $x = 2$ or $x = 3$'], explain: 'Look for two numbers that multiply to 6 and add to 5.' },
-    { subject: 'Maths', type: 'solve', q: 'Work out $frac(3, 4) + frac(5, 8)$ and give the result as a fraction.', answer: '$frac(11, 8)$', accept: ['11/8', '1.375'], steps: ['Common denominator 8: $frac(3, 4) = frac(6, 8)$', 'Add: $frac(6, 8) + frac(5, 8) = frac(11, 8)$'], explain: 'Fractions can only be added once the denominators match.' },
-    { subject: 'Maths', type: 'solve', q: 'Show that $sqrt(50) = 5*sqrt(2)$.', answer: '$sqrt(50) = sqrt(25*2) = 5*sqrt(2)$', steps: ['Split 50 into $25*2$', '$sqrt(25*2) = sqrt(25)*sqrt(2)$', '$sqrt(25) = 5$, so the result is $5*sqrt(2)$'], explain: 'Pull perfect squares out of the root.' }
-  ];
-
   // Which content the Study and Quiz tabs use right now.
   function activeCards() { return remote.cards.length ? remote.cards : content.study; }
-  function activeQuiz() { return remote.quiz.length ? remote.quiz : [...content.cycling, ...MATH_DEMO]; }
+  function activeQuiz() { return remote.quiz.length ? remote.quiz : content.cycling; }
 
   function banner(id, kind, text, showSignIn = true) {
     const el = $(id);
@@ -928,7 +1085,7 @@
     if (s === 'live') return banner('#quiz-banner', 'live', `Your upcoming tests: ${remote.quiz.length} questions.`, false);
     if (s === 'loading') return banner('#quiz-banner', 'demo', 'Loading your tests…', false);
     if (s === 'no-exams') return banner('#quiz-banner', 'demo', 'No upcoming tests in your account. Showing demo questions.');
-    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no quiz questions yet. Showing demo questions.');
+    if (s === 'no-questions') return banner('#quiz-banner', 'demo', 'Your tests have no multiple-choice questions yet. Showing demo questions.');
     if (s === 'error') return banner('#quiz-banner', 'error', `Could not load your tests: ${remote.error}. Showing demo questions.`);
     if (s === 'not-configured') return banner('#quiz-banner', 'demo', 'Supabase is not configured. Showing demo questions.', false);
     return banner('#quiz-banner', 'demo', 'Showing demo questions. Sign in to practise your real tests.');
@@ -971,7 +1128,32 @@
         <div class="test-main"><b>${esc(e.subject)}</b>${e.round ? ` <span class="muted small">· round ${e.round}</span>` : ''}
           <div class="muted small">${esc(e.topics || 'No topics yet')}</div></div>
         <div class="test-count ${e.count ? '' : 'none'}">${e.count ? `${e.count} items` : 'no items yet'}</div>
+        <button class="btn small" type="button" data-edit-exam="${esc(e.id)}">Edit</button>
       </div>`).join('');
+    const form = $('#exam-edit-form'); if (form) form.classList.add('hidden');
+    box.onclick = (event) => {
+      const btn = event.target.closest('[data-edit-exam]'); if (!btn) return;
+      const exam = remote.examList.find((x) => x.id === btn.dataset.editExam); if (!exam) return;
+      const f = $('#exam-edit-form'); f.classList.remove('hidden');
+      f.innerHTML = `<form id="exam-edit-fields" class="form-grid">
+        <h3 class="full">Edit test</h3><label>Subject<input name="subject" required value="${esc(exam.subject)}"></label>
+        <label>Date<input name="date" type="date" required value="${esc(exam.date)}"></label>
+        <label class="full">Topics / Inhalt<textarea name="topics" rows="5" required>${esc(exam.topics || '')}</textarea></label>
+        <p class="muted small full" id="exam-edit-msg">Changing Inhalt regenerates quiz questions from the updated notes.</p>
+        <div class="row full"><button class="btn primary" type="submit">Save test</button><button class="btn" type="button" id="exam-edit-cancel">Cancel</button></div>
+      </form>`;
+      $('#exam-edit-cancel').onclick = () => f.classList.add('hidden');
+      $('#exam-edit-fields').onsubmit = async (ev) => {
+        ev.preventDefault(); const submit = ev.submitter; submit.disabled = true;
+        const msg = $('#exam-edit-msg'); msg.textContent = 'Saving…';
+        const fd = new FormData(ev.target); const subject = String(fd.get('subject') || '').trim(), date = String(fd.get('date') || ''), topics = String(fd.get('topics') || '').trim();
+        try {
+          await sbCall(`/rest/v1/exams?id=eq.${exam.id}`, { method: 'PATCH', body: { subject, exam_date: date, topics }, prefer: 'return=minimal' });
+          if (topics !== (exam.topics || '')) { msg.textContent = 'Saved. Generating new questions from updated content…'; await generateQuizFromTopics(exam.id, true); }
+          msg.textContent = 'Saved successfully.'; liveLoaded = false; await loadLive(true);
+        } catch (error) { msg.textContent = `Save failed: ${error.message}`; submit.disabled = false; }
+      };
+    };
   }
 
   // Owner access and module switches come from data/config.js and the Settings toggles (no hard-coded emails).
@@ -1002,6 +1184,16 @@
     const s = sbSession();
     if (s?.refresh_token && s.expires_at - Date.now() < 60000) await refreshSession();
   }
+  window.KB_SYNC_PHONE_PUSH = () => {
+    const session = sbSession();
+    if (session?.access_token && SB.key && window.KxkoPhone?.registerDevice) {
+      window.KxkoPhone.registerDevice(session.access_token, SB.key);
+    }
+  };
+  window.KB_OPEN_KXKO_ADMIN = () => {
+    document.querySelector('[data-tab="admin"]')?.click();
+    setTimeout(() => document.querySelector('[data-admin-tab="kxko"]')?.click(), 150);
+  };
   window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
 
   function renderAccount() {
@@ -1149,7 +1341,26 @@
 
   window.kbApi.subjectColor = subjectColor;
 
-  // (The Admin → Server card is drawn and handled by server.js.)
+  // ---------- Server card (fixed presets only) ----------
+  // Each preset is a name the server recognises. The web app sends no free-form commands.
+  const SERVER_PRESETS = [
+    { id: 'status', label: 'Server status', hint: 'CPU, memory and uptime' },
+    { id: 'processes', label: 'Running processes', hint: 'Services managed by PM2' },
+    { id: 'logs', label: 'Recent logs', hint: 'Last 50 lines of the main service' },
+  ];
+  function renderServerPresets() {
+    const box = $('#server-presets');
+    if (!box) return;
+    box.innerHTML = SERVER_PRESETS.map((p) => `<button class="preset" data-preset="${p.id}"><b>${esc(p.label)}</b><small class="muted">${esc(p.hint)}</small></button>`).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const out = $('#server-output');
+    const preset = SERVER_PRESETS.find((p) => p.id === b.dataset.preset);
+    out.textContent = `${preset.label}: the server connection is not set up yet. This preset will run once the server bridge is connected.`;
+  });
+  renderServerPresets();
 
   // ---------- start ----------
   try { applyTheme(); applyPrefs(); } catch (err) { console.error('Kxko: theme', err); }

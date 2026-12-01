@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=kb5-v25">
   <link rel="stylesheet" href="ui-cleanup.css">
   <link rel="stylesheet" href="kxko-admin.css">
 </head>
@@ -65,6 +65,7 @@
       <div class="panel">
         <div class="head"><h2>Upcoming tests</h2><small class="muted" id="tests-note"></small></div>
         <div id="upcoming-tests" class="muted small">Loading…</div>
+        <div id="exam-edit-form" class="exam-edit hidden"></div>
       </div>
 
       <div class="panel" id="last-card">
@@ -83,11 +84,24 @@
     <section class="view" id="view-study" data-title="Study">
       <div class="subtabs" role="tablist">
         <button class="filter on" data-sub-btn="cards">Flashcards</button>
-        <button class="filter" data-sub-btn="quiz">Quiz</button>
+        <button class="filter" data-sub-btn="quiz">Tests</button>
       </div>
 
       <div class="subview" data-sub-view="cards">
         <div class="banner" id="study-banner"></div>
+        <div class="panel study-stats-panel">
+          <div class="head"><h2>Study progress</h2><small id="study-accuracy" class="muted">0% accuracy</small></div>
+          <div class="stats-grid">
+            <div class="stat"><strong id="study-streak">0</strong><small>day streak</small></div>
+            <div class="stat"><strong id="study-today">0</strong><small>answers today</small></div>
+            <div class="stat"><strong id="study-total">0</strong><small>total answers</small></div>
+          </div>
+          <div class="head"><span class="muted small">Daily goal</span><strong id="study-goal-label">0 / 10</strong></div>
+          <div class="meter"><div id="study-goal-bar" class="meter-fill"></div></div>
+          <div class="filters" id="study-goal-buttons"></div>
+          <div class="head"><h3>Last 7 days</h3></div>
+          <div id="study-week" class="study-week"></div>
+        </div>
         <div class="panel">
           <div class="head"><h2 id="study-progress-label"></h2><small class="muted" id="study-topic"></small></div>
           <div class="meter"><div id="study-bar" class="meter-fill"></div></div>
@@ -117,11 +131,11 @@
 
       <div class="subview hidden" data-sub-view="quiz">
         <div class="banner" id="quiz-banner"></div>
-        <div class="panel">
+        <div id="quiz-subjects" class="quiz-subjects"></div>
+        <div class="panel hidden" id="quiz-session-panel">
           <div class="head"><h2 id="quiz-progress"></h2><small class="muted" id="quiz-score"></small></div>
           <div class="meter"><div id="quiz-bar" class="meter-fill"></div></div>
-          <div class="meter timer-bar"><div id="quiz-timer" class="meter-fill"></div></div>
-          <small class="muted">Multiple choice 15 s, gaps 40 s. Solve-it-yourself tasks have no timer. Running out counts as a miss.</small>
+          <small class="muted" id="quiz-mode-note">No countdown — take the time you need.</small>
         </div>
         <div id="quiz-body"></div>
       </div>
@@ -221,6 +235,7 @@
         <button class="filter" data-admin-tab="questions">Questions</button>
         <button class="filter" data-admin-tab="requests">Requests</button>
         <button class="filter" data-admin-tab="server">Server</button>
+        <button class="filter" data-admin-tab="kxko">Kxko</button>
       </div>
 
       <div id="admin-examples">
@@ -257,6 +272,35 @@
           <p class="muted small">Fixed actions only. Each button runs one preset on the server.</p>
           <div id="server-presets" class="presets"></div>
           <pre id="server-output" class="server-output muted small">Choose a preset to see its output.</pre>
+        </div>
+      </div>
+
+      <div id="admin-kxko" class="hidden">
+        <div class="panel">
+          <div class="head"><div><h2>Kxko communication</h2><small class="muted">Shared with the Kxko Android app</small></div><div class="row"><button class="btn small danger" id="kxko-stop">Not today</button><button class="btn small" id="kxko-refresh">Refresh</button></div></div>
+          <div class="kxko-notifications">
+            <div class="head"><h3>Notifications</h3><div class="row"><button class="btn small" id="kxko-alerts-enable" type="button">Enable desktop alerts</button></div></div>
+            <p class="muted small" id="kxko-alerts-status" aria-live="polite">Optional system notifications for new Kxko alerts.</p>
+            <div id="kxko-notifications" class="muted small">Loading…</div>
+          </div>
+          <div class="admin-tabs kxko-tabs" role="tablist">
+            <button class="filter on" data-kxko-tab="conversation">Conversation</button>
+            <button class="filter" data-kxko-tab="thoughts">Thoughts</button>
+            <button class="filter" data-kxko-tab="activity">Activity</button>
+            <button class="filter" data-kxko-tab="permissions">Permissions</button>
+          </div>
+          <section id="kxko-pane-conversation" class="kxko-pane">
+            <div id="kxko-messages" class="kxko-feed muted small">Loading…</div>
+            <form id="kxko-message-form" class="kxko-compose"><label class="admin-label" for="kxko-message">Message Kxko</label><textarea id="kxko-message" maxlength="4000" required></textarea><button class="btn primary" type="submit">Send</button><div id="kxko-message-status" class="admin-msg" aria-live="polite"></div></form>
+          </section>
+          <section id="kxko-pane-thoughts" class="kxko-pane hidden"><div id="kxko-thoughts" class="kxko-feed muted small">Loading…</div></section>
+          <section id="kxko-pane-activity" class="kxko-pane hidden">
+            <label class="admin-label">Time period<select id="kxko-activity-period"><option value="3">Previous 3 hours</option><option value="12">Previous 12 hours</option><option value="24">Previous 24 hours</option><option value="168">Previous 7 days</option></select></label>
+            <div id="kxko-activity" class="kxko-feed muted small">Loading…</div>
+            <h3 class="kxko-artifacts-heading">Work images</h3>
+            <div id="kxko-artifacts" class="kxko-artifacts muted small">Loading images…</div>
+          </section>
+          <section id="kxko-pane-permissions" class="kxko-pane hidden"><div id="kxko-permissions" class="kxko-feed muted small">Loading…</div><h3>Permission audit</h3><div id="kxko-permission-audit" class="kxko-feed muted small">Loading…</div></section>
         </div>
       </div>
     </section>
@@ -310,6 +354,11 @@
       </div>
 
       <div class="panel">
+        <h2>Test mode</h2>
+        <p class="muted small">Choose how you want to answer questions. This applies to every subject.</p>
+        <label class="field">Answer mode<select id="set-quiz-mode"><option value="normal">Normal test — tap or type answers</option><option value="voice">Voice-controlled — speak your answers</option></select></label>
+      </div>
+      <div class="panel">
         <h2>Theme</h2>
         <label class="field">Appearance<select id="set-theme"><option value="system">Match system</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
       </div>
@@ -348,11 +397,11 @@
 
   <script src="data/config.js"></script>
   <script src="data/content.js"></script>
-  <script src="math.js"></script>
-  <script src="app.js"></script>
+  <script src="math.js?v=kb5-v21"></script>
+  <script src="app.js?v=kb5-v25"></script>
   <script src="server.js"></script>
   <script src="live.js"></script>
-  <script src="admin.js"></script>
+  <script src="admin.js?v=kb5-v26"></script>
   <script src="timetable.js"></script>
   <script src="briefing.js"></script>
   <script src="today.js"></script>
