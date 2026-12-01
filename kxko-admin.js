@@ -140,15 +140,75 @@
         </div>`).join('') : '<p class="muted small">Nothing to show with these filters.</p>'}`;
   }
 
+  const artifactUrls = new Map();
+
+  async function fetchArtifactUrl(artifact) {
+    if (artifactUrls.has(artifact.id)) return artifactUrls.get(artifact.id);
+    await api().ensureFresh?.();
+    const path = String(artifact.object_path).split('/').map(encodeURIComponent).join('/');
+    const url = `${api().SB.url}/storage/v1/object/authenticated/${encodeURIComponent(artifact.bucket_id)}/${path}`;
+    const res = await fetch(url, {
+      headers: { apikey: api().SB.key, Authorization: `Bearer ${api().session().access_token}` },
+    });
+    if (!res.ok) throw new Error('download failed (' + res.status + ')');
+    const objectUrl = URL.createObjectURL(await res.blob());
+    artifactUrls.set(artifact.id, objectUrl);
+    return objectUrl;
+  }
+
+  async function loadArtifactPreviews(list) {
+    for (const artifact of list.filter((a) => String(a.mime_type || '').startsWith('image/'))) {
+      const img = panelEl()?.querySelector(`img[data-kx-preview="${CSS.escape(String(artifact.id))}"]`);
+      if (!img || img.dataset.loaded === 'true' || img.dataset.loading === 'true') continue;
+      if (artifactUrls.has(artifact.id)) {
+        img.src = artifactUrls.get(artifact.id);
+        img.dataset.loaded = 'true';
+        continue;
+      }
+      img.dataset.loading = 'true';
+      try {
+        const url = await fetchArtifactUrl(artifact);
+        const current = panelEl()?.querySelector(`img[data-kx-preview="${CSS.escape(String(artifact.id))}"]`);
+        if (current) {
+          current.src = url;
+          current.dataset.loaded = 'true';
+        }
+      } catch (err) {
+        img.alt = 'Preview unavailable';
+        img.dataset.error = 'true';
+      }
+    }
+  }
+
   function renderArtifacts(list) {
-    if (!list.length) return '<p class="muted small">No renders yet.</p>';
-    return `<div class="kx-grid">${list.map((a) => `
-      <div class="kx-card">
-        <strong>${esc(a.title || a.file_name)}</strong>
-        <div class="muted small">${esc(a.mime_type || '')} ${esc(bytes(Number(a.size_bytes)))} · ${esc(fmt(a.created_at))}</div>
-        <div class="small">${esc(truncate(a.description, 160))}</div>
-        <button class="btn small" data-kx="open-artifact" data-id="${esc(a.id)}">Open</button>
-      </div>`).join('')}</div>`;
+    if (!list.length) return '<p class="muted small">No work images or files yet.</p>';
+    return `<div class="kx-artifact-grid">${list.map((a) => {
+      const isImage = String(a.mime_type || '').startsWith('image/');
+      return `
+        <article class="kx-artifact-card">
+          ${isImage ? `<button class="kx-artifact-image-button" type="button" data-kx="open-artifact" data-id="${esc(a.id)}" aria-label="Open ${esc(a.title || a.file_name)}"><img data-kx-preview="${esc(a.id)}" alt="${esc(a.title || a.file_name || 'Kxko work image')}" loading="lazy"><span class="kx-image-hint">Open full size ↗</span></button>` : ''}
+          <div class="kx-artifact-info">
+            <strong>${esc(a.title || a.file_name)}</strong>
+            <div class="muted small">${esc(a.mime_type || '')} ${esc(bytes(Number(a.size_bytes)))} · ${esc(fmt(a.created_at))}</div>
+            ${a.description ? `<div class="small">${esc(truncate(a.description, 160))}</div>` : ''}
+            ${!isImage ? `<button class="btn small" data-kx="open-artifact" data-id="${esc(a.id)}">Open file</button>` : ''}
+          </div>
+        </article>`;
+    }).join('')}</div>`;
+  }
+
+  function section(key, title, meta, content, defaultOpen = true) {
+    let saved = null;
+    try { saved = localStorage.getItem('kxko-dashboard-section-' + key); } catch (_) {}
+    const open = saved === null ? defaultOpen : saved === 'open';
+    return `
+      <details class="kx-section" data-kx-section="${esc(key)}" ${open ? 'open' : ''}>
+        <summary class="kx-section-summary">
+          <span><b>${esc(title)}</b>${meta ? `<small class="muted">${esc(meta)}</small>` : ''}</span>
+          <span class="kx-section-chevron" aria-hidden="true">⌄</span>
+        </summary>
+        <div class="kx-section-content">${content}</div>
+      </details>`;
   }
 
   function renderNotifications(list, unread) {
@@ -181,47 +241,30 @@
     const unreadCount = s.unread;
 
     el.innerHTML = `
-      <div class="panel">
-        <div class="head"><h2>Kxko status</h2><small class="muted">updated ${esc(new Date().toLocaleTimeString())} · every 30 s</small></div>
-        <div id="kx-msg" class="admin-msg"></div>
-        ${renderStatus(s)}
-      </div>
-
-      <div class="panel">
-        <div class="head"><h2>Chat</h2><small class="muted">${s.waiting ? 'Kxko has not answered yet' : 'latest 30'}</small></div>
+      ${section('artifacts', 'Latest work', d.artifacts.length + ' images and files · previews shown here', renderArtifacts(d.artifacts), true)}
+      ${section('status', 'Kxko status', 'updated ' + new Date().toLocaleTimeString() + ' · refreshes every 30 s', `<div id="kx-msg" class="admin-msg"></div>${renderStatus(s)}`, true)}
+      ${section('chat', 'Chat', s.waiting ? 'Kxko has not answered yet' : 'latest 30 messages', `
         <div class="kx-chat">${renderChat(d.messages)}</div>
         <div class="kx-compose">
           <textarea id="kx-draft" maxlength="2000" placeholder="Message Kxko">${esc(draft)}</textarea>
           <button class="btn primary" type="button" data-kx="send">Send</button>
-        </div>
-      </div>
+        </div>`, true)}
+      ${section('permissions', 'Permissions', 'approve before Kxko runs anything outside its workspace', renderPermissions(d.permissions), true)}
+      ${section('activity', 'Activity', 'newest first', renderActivities(d.activities), true)}
+      ${section('notifications', 'Notifications', unreadCount + ' unread', renderNotifications(d.notifications, unreadCount), true)}
+      ${section('thoughts', 'Thoughts', d.thoughts.length + ' latest', renderThoughts(d.thoughts), false)}
+    `;
 
-      <div class="panel">
-        <div class="head"><h2>Permissions</h2><small class="muted">approve before Kxko runs anything outside its workspace</small></div>
-        ${renderPermissions(d.permissions)}
-      </div>
-
-      <div class="panel">
-        <div class="head"><h2>Activity</h2><small class="muted">newest first</small></div>
-        ${renderActivities(d.activities)}
-      </div>
-
-      <div class="panel">
-        <div class="head"><h2>Renders</h2><small class="muted">Blender output</small></div>
-        ${renderArtifacts(d.artifacts)}
-      </div>
-
-      <div class="panel">
-        <div class="head"><h2>Notifications</h2><small class="muted">${unreadCount} unread</small></div>
-        ${renderNotifications(d.notifications, unreadCount)}
-      </div>
-
-      <div class="panel">
-        <details><summary><b>Thoughts</b> <span class="muted small">(${d.thoughts.length} latest)</span></summary>${renderThoughts(d.thoughts)}</details>
-      </div>`;
-
+    el.querySelectorAll('details[data-kx-section]').forEach((details) => {
+      details.addEventListener('toggle', () => {
+        try {
+          localStorage.setItem('kxko-dashboard-section-' + details.dataset.kxSection, details.open ? 'open' : 'closed');
+        } catch (_) {}
+      });
+    });
     const chat = el.querySelector('.kx-chat');
     if (chat) chat.scrollTop = chat.scrollHeight;
+    loadArtifactPreviews(d.artifacts);
   }
 
   // ---------- refresh and timer ----------
@@ -307,14 +350,7 @@
     const artifact = view.data?.artifacts?.find((a) => a.id === id);
     if (!artifact) return;
     try {
-      await api().ensureFresh?.();
-      const path = String(artifact.object_path).split('/').map(encodeURIComponent).join('/');
-      const url = `${api().SB.url}/storage/v1/object/authenticated/${encodeURIComponent(artifact.bucket_id)}/${path}`;
-      const res = await fetch(url, {
-        headers: { apikey: api().SB.key, Authorization: `Bearer ${api().session().access_token}` },
-      });
-      if (!res.ok) throw new Error('download failed (' + res.status + ')');
-      const objectUrl = URL.createObjectURL(await res.blob());
+      const objectUrl = await fetchArtifactUrl(artifact);
       window.open(objectUrl, '_blank', 'noopener');
     } catch (err) {
       setMsg('Could not open the render: ' + err.message, false);
