@@ -115,7 +115,7 @@
   async function loadNotifications() {
     const box = $('#kxko-notifications');
     try {
-      const rows = await api().call('/rest/v1/kxko_notifications?select=id,kind,title,body,created_at,read_at&order=created_at.desc&limit=30');
+      const rows = await api().call('/rest/v1/kxko_notifications?select=id,kind,title,body,created_at,read_at&read_at=is.null&order=created_at.desc&limit=30');
       const currentIds = new Set(rows.map((row) => String(row.id)));
       if (knownKxkoNotificationIds === null) {
         knownKxkoNotificationIds = currentIds;
@@ -127,7 +127,8 @@
         knownKxkoNotificationIds = currentIds;
       }
       box.innerHTML = rows.length ? rows.map((row) => `<article class="kxko-record ${row.read_at ? '' : 'unread'}"><strong>${esc(row.title)}</strong><span class="muted small">${esc(row.kind)} · ${fmt(row.created_at)}</span><p>${esc(row.body)}</p>${row.read_at ? '' : `<button class="btn small" data-kxko-read="${esc(row.id)}">Mark read</button>`}</article>`).join('') : '<p>No notifications.</p>';
-      if (rows.some((row) => !row.read_at)) $('#kxko-notification-count')?.classList.remove('hidden');
+      if (rows.length) $('#kxko-notification-count')?.classList.remove('hidden');
+      else $('#kxko-notification-count')?.classList.add('hidden');
     } catch (err) { box.textContent = `Could not load notifications: ${err.message}`; }
   }
 
@@ -568,6 +569,13 @@
         await api().call(`/rest/v1/kxko_notifications?id=eq.${encodeURIComponent(target.dataset.kxkoRead)}&read_at=is.null`, {
           method: 'PATCH', body: { read_at: new Date().toISOString() }, prefer: 'return=minimal',
         });
+        // Acknowledged notifications disappear from the dashboard immediately.
+        target.closest('.kxko-record')?.remove();
+        if (!$('#kxko-notifications')?.querySelector('[data-kxko-read]')) {
+          const box = $('#kxko-notifications');
+          if (box) box.innerHTML = '<p>No notifications.</p>';
+          $('#kxko-notification-count')?.classList.add('hidden');
+        }
       } else if (target.dataset.kxkoDismiss) {
         if (!confirm('Dismiss this question?')) return;
         await api().call(`/rest/v1/kxko_messages?id=eq.${encodeURIComponent(target.dataset.kxkoDismiss)}&status=eq.pending`, {
