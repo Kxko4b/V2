@@ -173,7 +173,18 @@
       const cards = await Promise.all(rows.map(async (row) => {
         const path = row.object_path.split('/').map(encodeURIComponent).join('/');
         const signed = await api().call(`/storage/v1/object/sign/kxko-artifacts/${path}`, { method: 'POST', body: { expiresIn: 3600 } });
-        const imageUrl = new URL(signed.signedURL || signed.signedUrl, api().SB.url).href;
+        const signedPath = signed.signedURL || signed.signedUrl;
+        if (typeof signedPath !== 'string' || !signedPath) throw new Error('Storage did not return a signed image URL.');
+        // Supabase Storage commonly returns /object/sign/... without the /storage/v1 prefix.
+        // Preserve absolute and already-prefixed URLs, and add the API prefix when needed.
+        const imageUrl = signedPath.startsWith('http')
+          ? new URL(signedPath).href
+          : new URL(signedPath.startsWith('/storage/v1/')
+            ? signedPath
+            : signedPath.startsWith('/object/')
+              ? `/storage/v1${signedPath}`
+              : `/storage/v1/${signedPath.replace(/^\\/+/, '')}`,
+          api().SB.url).href;
         return `<article class="kxko-artifact"><a href="${esc(imageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${esc(imageUrl)}" alt="${esc(row.title || row.file_name)}" loading="lazy" decoding="async"></a><div class="kxko-artifact-meta"><strong>${esc(row.title || row.file_name)}</strong><small class="muted">${fmt(row.created_at)} · ${(Number(row.size_bytes) / 1048576).toFixed(2)} MB</small>${row.description ? `<small>${esc(row.description)}</small>` : ''}</div></article>`;
       }));
       box.innerHTML = cards.length ? cards.join('') : '<p>No images uploaded yet. Kxko renders will appear here.</p>';
