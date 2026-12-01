@@ -1,0 +1,55 @@
+/* Kxko dashboard inside the owner Admin tab. Uses the site's own variables where they
+   exist and falls back to neutral colours otherwise. */
+#admin-kxko { display: grid; gap: 14px; }
+#admin-kxko.hidden { display: none; }
+
+.kx-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+@media (min-width: 720px) { .kx-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+.kx-tile {
+  display: grid; gap: 2px; padding: 12px; border-radius: 14px;
+  background: rgba(127, 127, 127, 0.08); border: 1px solid rgba(127, 127, 127, 0.18);
+}
+.kx-tile span { font-size: 12px; opacity: 0.7; }
+.kx-tile b { font-size: 20px; }
+.kx-tile small { font-size: 12px; opacity: 0.7; overflow-wrap: anywhere; }
+.kx-tile.warn { border-color: #d9a441; }
+.kx-tile.bad { border-color: #e5484d; }
+
+.kx-plan { margin-top: 12px; padding: 12px; border-radius: 14px; background: rgba(198, 244, 50, 0.08); }
+.kx-plan p { margin: 6px 0 0; white-space: pre-wrap; }
+
+.kx-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.kx-toolbar .toggle { margin-left: auto; }
+
+.kx-chat { display: grid; gap: 8px; max-height: 360px; overflow-y: auto; padding: 4px; margin-bottom: 12px; }
+.kx-msg { max-width: 85%; padding: 10px 12px; border-radius: 14px; background: rgba(127, 127, 127, 0.12); }
+.kx-msg.me { justify-self: end; background: rgba(198, 244, 50, 0.18); }
+.kx-msg.kxko { justify-self: start; }
+.kx-msg div { overflow-wrap: anywhere; white-space: pre-wrap; }
+
+.kx-compose { display: grid; gap: 8px; }
+.kx-compose textarea { width: 100%; min-height: 72px; resize: vertical; }
+.kx-compose .btn { justify-self: end; }
+
+.kx-card, .kx-row {
+  display: grid; gap: 6px; padding: 12px; border-radius: 14px; margin-bottom: 8px;
+  background: rgba(127, 127, 127, 0.06); border: 1px solid rgba(127, 127, 127, 0.14);
+}
+.kx-row.unread { border-color: #d9a441; }
+.kx-card-head, .kx-row-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.kx-row-head b { overflow-wrap: anywhere; }
+.kx-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+
+.kx-badge {
+  font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  background: rgba(127, 127, 127, 0.18); white-space: nowrap;
+}
+.kx-badge.succeeded, .kx-badge.approved, .kx-badge.answered { background: rgba(70, 180, 110, 0.25); }
+.kx-badge.failed, .kx-badge.rejected, .kx-badge.problem { background: rgba(229, 72, 77, 0.25); }
+.kx-badge.pending, .kx-badge.running, .kx-badge.question { background: rgba(217, 164, 65, 0.25); }
+
+.kx-pre {
+  margin: 6px 0 0; padding: 10px; border-radius: 10px; overflow-x: auto;
+  background: rgba(127, 127, 127, 0.1); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere;
+}

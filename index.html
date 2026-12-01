@@ -18,6 +18,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css?v=kb5-v25">
   <link rel="stylesheet" href="ui-cleanup.css">
+  <link rel="stylesheet" href="kxko-admin.css">
 </head>
 <body>
   <div class="shell">
@@ -229,6 +230,7 @@
     <section class="view" id="view-admin" data-title="Admin">
       <div class="admin-tabs">
         <button class="filter on" data-admin-tab="examples">Examples</button>
+        <button class="filter" data-admin-tab="kxko">Kxko</button>
         <button class="filter" data-admin-tab="reviews">Reviews</button>
         <button class="filter" data-admin-tab="questions">Questions</button>
         <button class="filter" data-admin-tab="requests">Requests</button>
@@ -249,6 +251,8 @@
         </div>
         <div class="panel"><h2>Examples</h2><div id="examples-list" class="muted small">Loading…</div></div>
       </div>
+
+      <div id="admin-kxko" class="hidden"></div>
 
       <div id="admin-reviews" class="hidden">
         <div class="panel"><h2>Reviews</h2><div id="reviews-list" class="muted small">Loading…</div></div>
@@ -401,5 +405,7 @@
   <script src="timetable.js"></script>
   <script src="briefing.js"></script>
   <script src="today.js"></script>
+  <script src="ridedetail.js"></script>
+  <script src="kxko-admin.js"></script>
 </body>
 </html>
