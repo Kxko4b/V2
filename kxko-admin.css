@@ -53,3 +53,78 @@
   margin: 6px 0 0; padding: 10px; border-radius: 10px; overflow-x: auto;
   background: rgba(127, 127, 127, 0.1); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere;
 }
+
+/* Collapsible dashboard sections */
+.kx-section {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid rgba(127, 127, 127, 0.18);
+  border-radius: 15px;
+  background: var(--panel, rgba(127, 127, 127, 0.045));
+}
+.kx-section-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.kx-section-summary::-webkit-details-marker { display: none; }
+.kx-section-summary > span:first-child { display: grid; gap: 3px; min-width: 0; }
+.kx-section-summary b { font-size: 15px; }
+.kx-section-summary small { font-size: 11px; }
+.kx-section-chevron { flex: 0 0 auto; font-size: 20px; transition: transform .18s ease; }
+.kx-section[open] .kx-section-chevron { transform: rotate(180deg); }
+.kx-section-content { padding: 0 14px 14px; }
+.kx-section-content > :first-child { margin-top: 0; }
+.kx-artifact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+.kx-artifact-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid rgba(127, 127, 127, .16);
+  border-radius: 13px;
+  background: rgba(127, 127, 127, .055);
+}
+.kx-artifact-image-button {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: rgba(127, 127, 127, .12);
+  cursor: pointer;
+}
+.kx-artifact-image-button img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+}
+.kx-artifact-image-button img:not([src]) { min-height: 120px; }
+.kx-image-hint {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 4px 8px;
+  border-radius: 20px;
+  color: white;
+  background: rgba(0, 0, 0, .62);
+  font-size: 11px;
+}
+.kx-artifact-info { display: grid; gap: 5px; padding: 10px 12px 12px; }
+.kx-artifact-info strong { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .kx-artifact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kx-artifact-info { padding: 8px; }
+  .kx-section-summary { padding: 12px; }
+  .kx-section-content { padding: 0 10px 10px; }
+}
