@@ -183,7 +183,7 @@
             ? signedPath
             : signedPath.startsWith('/object/')
               ? `/storage/v1${signedPath}`
-              : `/storage/v1/${signedPath.replace(/^\\/+/, '')}`,
+              : (() => { let relative = signedPath; while (relative.startsWith('/')) relative = relative.slice(1); return `/storage/v1/${relative}`; })(),
           api().SB.url).href;
         return `<article class="kxko-artifact"><a href="${esc(imageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${esc(imageUrl)}" alt="${esc(row.title || row.file_name)}" loading="lazy" decoding="async"></a><div class="kxko-artifact-meta"><strong>${esc(row.title || row.file_name)}</strong><small class="muted">${fmt(row.created_at)} · ${(Number(row.size_bytes) / 1048576).toFixed(2)} MB</small>${row.description ? `<small>${esc(row.description)}</small>` : ''}</div></article>`;
       }));
