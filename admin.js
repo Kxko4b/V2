@@ -315,9 +315,48 @@
     const box = $('#reviews-list');
     box.textContent = 'Loading…';
     try {
-      const rows = await api().call('/rest/v1/reviews?select=id,name,rating,message,created_at&order=created_at.desc');
+      const rows = await api().call('/rest/v1/reviews?select=id,name,rating,message,created_at,file_url,image_url&order=created_at.desc');
       if (!rows.length) { box.textContent = 'No reviews yet.'; return; }
-      box.innerHTML = rows.map((r) => `
+
+      // Older reviews may store one image directly on the review; newer uploads
+      // can also be stored as multiple rows in the related review-images table.
+      let relatedImages = [];
+      try {
+        relatedImages = await api().call('/rest/v1/review-images?select=review_id,image_url&order=id.asc');
+      } catch (imageError) {
+        console.warn('Could not load related review photos:', imageError);
+      }
+      const imagesByReview = new Map();
+      relatedImages.forEach((item) => {
+        const key = String(item.review_id);
+        if (!imagesByReview.has(key)) imagesByReview.set(key, []);
+        imagesByReview.get(key).push(item.image_url);
+      });
+
+      const safeReviewImageUrl = (candidate) => {
+        if (typeof candidate !== 'string' || candidate.length > 2048) return null;
+        try {
+          const image = new URL(candidate, api().SB.url);
+          const backend = new URL(api().SB.url);
+          if (image.protocol !== 'https:' || image.origin !== backend.origin) return null;
+          if (!image.pathname.startsWith('/storage/v1/object/')) return null;
+          if (!/\\.(png|jpe?g|webp|gif|avif)$/i.test(image.pathname)) return null;
+          return image.href;
+        } catch (_) { return null; }
+      };
+
+      box.innerHTML = rows.map((r) => {
+        const photos = [...new Set([
+          r.image_url,
+          r.file_url,
+          ...(imagesByReview.get(String(r.id)) || []),
+        ].map(safeReviewImageUrl).filter(Boolean))];
+        const photoMarkup = photos.length
+          ? `<div class="review-photo-strip" aria-label="Photos attached to review">${photos.map((url, index) =>
+              `<a class="review-photo-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><img class="review-photo" src="${esc(url)}" alt="Review photo ${index + 1}" loading="lazy" decoding="async"></a>`
+            ).join('')}</div>`
+          : '';
+        return `
         <div class="admin-item">
           <div class="admin-row">
             <div class="admin-grow">
@@ -328,6 +367,7 @@
             <button class="btn small" data-edit-toggle="${esc(r.id)}">Edit</button>
             <button class="btn small danger" data-del-review="${esc(r.id)}">Delete</button>
           </div>
+          ${photoMarkup}
           ${editBlock(r.id, `
             <label class="admin-label">Name<input id="rv-name-${esc(r.id)}" value="${val(r.name)}" maxlength="80"></label>
             <label class="admin-label">Rating
@@ -335,7 +375,8 @@
             </label>
             <label class="admin-label">Message<textarea id="rv-msg-${esc(r.id)}" maxlength="1000">${val(r.message)}</textarea></label>
             <button class="btn small primary" data-save-review="${esc(r.id)}">Save</button>`)}
-        </div>`).join('');
+        </div>`;
+      }).join('');
     } catch (err) { box.textContent = `Could not load: ${err.message}`; }
   }
 
