@@ -473,3 +473,13 @@ html[data-density="compact"] .split, html[data-density="compact"] .test-row { pa
 .work-canvas { display:block; width:100%; height:auto; aspect-ratio:1200/620; border:1px solid var(--line); border-radius:14px; background:#fff; touch-action:none; cursor:crosshair; }
 .whiteboard-tools { display:flex; flex-wrap:wrap; gap:8px; }
 .whiteboard-tools .on { border-color:var(--lime); color:var(--lime); background:var(--lime-soft); }
+
+
+/* Kxko generated work gallery */
+.kxko-artifacts-heading { margin: 22px 0 10px; }
+.kxko-artifacts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.kxko-artifact { min-width: 0; overflow: hidden; border: 1px solid var(--line, rgba(128,128,128,.2)); border-radius: 14px; background: var(--panel, transparent); }
+.kxko-artifact img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: rgba(128,128,128,.08); }
+.kxko-artifact-meta { padding: 10px 12px; }
+.kxko-artifact-meta strong { display: block; overflow-wrap: anywhere; }
+.kxko-artifact-meta small { display: block; margin-top: 4px; }
