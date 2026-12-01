@@ -223,6 +223,31 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .admin-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .admin-grow { flex: 1; min-width: 180px; }
 .admin-thumb { width: 96px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
+
+.review-photo-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.review-photo-link {
+  display: block;
+  width: min(160px, 100%);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.review-photo {
+  display: block;
+  width: 100%;
+  height: 116px;
+  object-fit: cover;
+}
+.review-photo-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
 .admin-label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: var(--soft); margin: 8px 0; }
 .admin-label textarea, .admin-item textarea { min-height: 64px; resize: vertical; }
 .admin-item select, .admin-item textarea, .panel input[type=file] { font: inherit; color: var(--text); background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; width: 100%; }
