@@ -245,7 +245,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   object-fit: cover;
 }
 .review-photo-link:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--lime);
   outline-offset: 3px;
 }
 .admin-label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: var(--soft); margin: 8px 0; }
