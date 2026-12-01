@@ -164,6 +164,21 @@
     } catch (_) { return null; }
   }
 
+  async function loadArtifacts() {
+    const box = $('#kxko-artifacts');
+    if (!box) return;
+    try {
+      const rows = await api().call('/rest/v1/kxko_artifacts?select=id,object_path,file_name,mime_type,size_bytes,title,description,created_at&order=created_at.desc&limit=100');
+      const cards = await Promise.all(rows.map(async (row) => {
+        const path = row.object_path.split('/').map(encodeURIComponent).join('/');
+        const signed = await api().call(`/storage/v1/object/sign/kxko-artifacts/${path}`, { method: 'POST', body: { expiresIn: 3600 } });
+        const imageUrl = new URL(signed.signedURL || signed.signedUrl, api().SB.url).href;
+        return `<article class="kxko-artifact"><a href="${esc(imageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${esc(imageUrl)}" alt="${esc(row.title || row.file_name)}" loading="lazy" decoding="async"></a><div class="kxko-artifact-meta"><strong>${esc(row.title || row.file_name)}</strong><small class="muted">${fmt(row.created_at)} · ${(Number(row.size_bytes) / 1048576).toFixed(2)} MB</small>${row.description ? `<small>${esc(row.description)}</small>` : ''}</div></article>`;
+      }));
+      box.innerHTML = cards.length ? cards.join('') : '<p>No images uploaded yet. Kxko renders will appear here.</p>';
+    } catch (err) { box.textContent = `Could not load images: ${err.message}`; }
+  }
+
   async function loadActivity() {
     const box = $('#kxko-activity');
     try {
@@ -177,6 +192,7 @@
           : '';
         return `<article class="kxko-record"><strong>${esc(row.kind)} · ${esc(row.outcome)}</strong><span class="muted small">${fmt(row.occurred_at)}</span><p>${esc(row.summary)}</p>${image}${row.details ? `<details><summary>Recorded details</summary><pre>${esc(JSON.stringify(row.details, null, 2))}</pre></details>` : ''}</article>`;
       }).join('') : '<p>No recorded activity in this period.</p>';
+      await loadArtifacts();
     } catch (err) { box.textContent = `Could not load activity: ${err.message}`; }
   }
 
