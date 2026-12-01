@@ -241,8 +241,9 @@
     const unreadCount = s.unread;
 
     el.innerHTML = `
+      <div id="kx-msg" class="admin-msg"></div>
       ${section('artifacts', 'Latest work', d.artifacts.length + ' images and files · previews shown here', renderArtifacts(d.artifacts), true)}
-      ${section('status', 'Kxko status', 'updated ' + new Date().toLocaleTimeString() + ' · refreshes every 30 s', `<div id="kx-msg" class="admin-msg"></div>${renderStatus(s)}`, true)}
+      ${section('status', 'Kxko status', 'updated ' + new Date().toLocaleTimeString() + ' · refreshes every 30 s', renderStatus(s), true)}
       ${section('chat', 'Chat', s.waiting ? 'Kxko has not answered yet' : 'latest 30 messages', `
         <div class="kx-chat">${renderChat(d.messages)}</div>
         <div class="kx-compose">
