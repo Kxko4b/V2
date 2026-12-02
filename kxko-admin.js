@@ -260,7 +260,7 @@
           <textarea id="kx-draft" maxlength="2000" placeholder="Message Kxko">${esc(draft)}</textarea>
           <button class="btn primary" type="button" data-kx="send">Send</button>
         </div>`, true)}
-      ${section('permissions', 'Permissions', 'approve before Kxko runs anything outside its workspace', renderPermissions(d.permissions), true)}
+      ${section('permissions', 'Permissions', 'one-time approvals for outside-workspace file access and app launches', renderPermissions(d.permissions), true)}
       ${section('activity', 'Activity', 'newest first', renderActivities(d.activities), true)}
       ${section('notifications', 'Notifications', unreadCount + ' unread', renderNotifications(d.notifications, unreadCount), true)}
       ${section('thoughts', 'Thoughts', d.thoughts.length + ' latest', renderThoughts(d.thoughts), false)}
