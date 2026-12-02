@@ -128,3 +128,33 @@
   .kx-section-summary { padding: 12px; }
   .kx-section-content { padding: 0 10px 10px; }
 }
+
+
+/* Chat composer follows the active app theme instead of browser-default white. */
+#admin-kxko .kx-compose textarea {
+  display: block;
+  width: 100%;
+  min-height: 92px;
+  padding: 12px 14px;
+  color: var(--text, #e9efe9);
+  background: var(--panel-2, #1b221e);
+  border: 1px solid var(--line, #243029);
+  border-radius: 12px;
+  outline: none;
+  font: inherit;
+  line-height: 1.5;
+  caret-color: var(--lime, #c6f432);
+  color-scheme: dark;
+  transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+}
+#admin-kxko .kx-compose textarea::placeholder {
+  color: var(--dim, #8a978e);
+  opacity: 1;
+}
+#admin-kxko .kx-compose textarea:focus {
+  border-color: var(--lime, #c6f432);
+  box-shadow: 0 0 0 3px var(--lime-soft, rgba(198,244,50,.12));
+}
+[data-theme="light"] #admin-kxko .kx-compose textarea {
+  color-scheme: light;
+}
