@@ -158,3 +158,10 @@
 [data-theme="light"] #admin-kxko .kx-compose textarea {
   color-scheme: light;
 }
+
+/* Thought and reflection entries must remain readable at their full length. */
+#admin-kxko .kx-thought-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
