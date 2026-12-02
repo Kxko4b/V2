@@ -335,7 +335,7 @@
         method: 'POST', prefer: 'return=minimal',
         body: {
           client_id: crypto.randomUUID(), owner_id: uid, conversation_id: conversationId,
-          sender: 'user', message_type: 'message', body: text, status: 'posted',
+          sender: 'user', message_type: 'message', body: text,
         },
       });
       view.draft = '';
