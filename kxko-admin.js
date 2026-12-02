@@ -12,7 +12,20 @@
   const esc = (v) => api().esc(v ?? '');
   const panelEl = () => document.getElementById('admin-kxko');
   const isAdmin = () => api().isOwner() && api().moduleOn('admin');
-  const ownerId = () => api().session()?.user?.id;
+  // app.js stores the decoded Supabase identity as a flat user_id field.
+  // Some Supabase clients expose session.user.id instead, so support both shapes.
+  const ownerId = () => {
+    const session = api().session();
+    if (session?.user_id || session?.user?.id) return session.user_id || session.user.id;
+    try {
+      const payload = session?.access_token?.split('.')[1];
+      if (!payload) return null;
+      const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+      return JSON.parse(atob(base64)).sub || null;
+    } catch (_) {
+      return null;
+    }
+  };
   const live = () => panelEl() && !panelEl().classList.contains('hidden') &&
     document.getElementById('view-admin')?.classList.contains('active');
 
