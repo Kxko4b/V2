@@ -251,7 +251,7 @@
     return list.map((t) => `
       <div class="kx-row">
         <div class="kx-row-head"><b>${esc(t.category)}</b><span class="muted small">${esc(ago(t.created_at))}</span></div>
-        <div class="small">${esc(truncate(t.body, 300))}</div>
+        <div class="small kx-thought-body">${esc(t.body || '')}</div>
       </div>`).join('');
   }
 
