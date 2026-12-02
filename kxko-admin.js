@@ -47,16 +47,17 @@
   // ---------- data ----------
   async function fetchData() {
     await api().ensureFresh?.();
-    const [activities, permissions, messages, thoughts, notifications, artifacts, conversations] = await Promise.all([
+    const [activities, permissions, messages, thoughts, diary, notifications, artifacts, conversations] = await Promise.all([
       api().call('/rest/v1/kxko_activities?select=id,kind,summary,outcome,occurred_at&order=occurred_at.desc&limit=80'),
       api().call('/rest/v1/kxko_permission_requests?select=id,summary,reason,action,status,requested_at,expires_at&order=requested_at.desc&limit=20'),
       api().call('/rest/v1/kxko_messages?select=id,conversation_id,sender,body,status,created_at&order=created_at.desc&limit=40'),
-      api().call('/rest/v1/kxko_thoughts?select=id,category,body,created_at&order=created_at.desc&limit=12'),
+      api().call('/rest/v1/kxko_thoughts?select=id,category,body,created_at&category=neq.diary&order=created_at.desc&limit=12'),
+      api().call('/rest/v1/kxko_thoughts?select=id,category,body,created_at&category=eq.diary&order=created_at.desc&limit=12'),
       api().call('/rest/v1/kxko_notifications?select=id,kind,title,body,created_at,read_at&order=created_at.desc&limit=20'),
       api().call('/rest/v1/kxko_artifacts?select=id,title,description,file_name,mime_type,size_bytes,bucket_id,object_path,created_at&order=created_at.desc&limit=12'),
       api().call('/rest/v1/kxko_conversations?select=id,title,updated_at&order=updated_at.desc&limit=1'),
     ]);
-    view.data = { activities, permissions, messages, thoughts, notifications, artifacts, conversations };
+    view.data = { activities, permissions, messages, thoughts, diary, notifications, artifacts, conversations };
   }
 
   function summarize(d) {
@@ -223,6 +224,15 @@
         </div>`).join('')}`;
   }
 
+  function renderDiary(list) {
+    if (!list.length) return '<p class="muted small">No diary entries yet. Kxko will add entries after meaningful work and discoveries.</p>';
+    return list.map((entry) => `
+      <div class="kx-row">
+        <div class="kx-row-head"><b>Diary entry</b><span class="muted small">${esc(ago(entry.created_at))}</span></div>
+        <div class="small">${esc(truncate(entry.body, 1200))}</div>
+      </div>`).join('');
+  }
+
   function renderThoughts(list) {
     if (!list.length) return '<p class="muted small">No thoughts yet.</p>';
     return list.map((t) => `
@@ -254,6 +264,7 @@
       ${section('activity', 'Activity', 'newest first', renderActivities(d.activities), true)}
       ${section('notifications', 'Notifications', unreadCount + ' unread', renderNotifications(d.notifications, unreadCount), true)}
       ${section('thoughts', 'Thoughts', d.thoughts.length + ' latest', renderThoughts(d.thoughts), false)}
+      ${section('diary', 'Diary', d.diary.length + ' latest entries', renderDiary(d.diary), true)}
     `;
 
     el.querySelectorAll('details[data-kx-section]').forEach((details) => {
