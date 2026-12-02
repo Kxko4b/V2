@@ -68,7 +68,7 @@
       api().call('/rest/v1/kxko_thoughts?select=id,category,body,created_at&category=eq.diary&order=created_at.desc&limit=12'),
       api().call('/rest/v1/kxko_notifications?select=id,kind,title,body,created_at,read_at&order=created_at.desc&limit=20'),
       api().call('/rest/v1/kxko_artifacts?select=id,title,description,file_name,mime_type,size_bytes,bucket_id,object_path,created_at&order=created_at.desc&limit=12'),
-      api().call('/rest/v1/kxko_conversations?select=id,title,updated_at&order=updated_at.desc&limit=1'),
+      api().call('/rest/v1/kxko_conversations?select=id,updated_at&order=updated_at.desc&limit=1'),
     ]);
     view.data = { activities, permissions, messages, thoughts, diary, notifications, artifacts, conversations };
   }
@@ -328,14 +328,14 @@
         conversationId = crypto.randomUUID();
         await api().call('/rest/v1/kxko_conversations', {
           method: 'POST', prefer: 'return=minimal',
-          body: { id: conversationId, owner_id: uid, title: 'Owner chat' },
+          body: { id: conversationId, owner_id: uid },
         });
       }
       await api().call('/rest/v1/kxko_messages', {
         method: 'POST', prefer: 'return=minimal',
         body: {
           client_id: crypto.randomUUID(), owner_id: uid, conversation_id: conversationId,
-          sender: 'user', message_type: 'message', body: text, status: 'sent',
+          sender: 'user', message_type: 'message', body: text, status: 'posted',
         },
       });
       view.draft = '';
