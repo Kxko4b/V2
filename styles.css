@@ -483,3 +483,14 @@ html[data-density="compact"] .split, html[data-density="compact"] .test-row { pa
 .kxko-artifact-meta { padding: 10px 12px; }
 .kxko-artifact-meta strong { display: block; overflow-wrap: anywhere; }
 .kxko-artifact-meta small { display: block; margin-top: 4px; }
+
+
+/* Structured AI API attempt cards in the Kxko activity feed. */
+.kxko-api-attempt { border-left: 3px solid var(--accent, #c87936); }
+.kxko-api-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.kxko-api-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:8px; margin:12px 0; }
+.kxko-api-chip { display:flex; flex-direction:column; gap:3px; min-width:0; padding:8px 10px; border:1px solid var(--line, rgba(128,128,128,.2)); border-radius:9px; background:var(--surface-2, rgba(128,128,128,.06)); }
+.kxko-api-chip small { color:var(--muted, #888); font-size:.72rem; }
+.kxko-api-chip b { overflow-wrap:anywhere; font-size:.86rem; font-weight:600; }
+.kxko-api-error { padding:9px 11px; border-radius:8px; background:rgba(190,65,55,.08); overflow-wrap:anywhere; }
+.kxko-api-attempt details { margin-top:8px; }
