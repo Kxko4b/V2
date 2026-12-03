@@ -211,6 +211,20 @@
         const image = imageUrl
           ? `<a class="kxko-render-link" href="${esc(imageUrl)}" target="_blank" rel="noopener noreferrer"><img class="kxko-render-image" src="${esc(imageUrl)}" alt="Blender render for ${esc(row.summary)}" loading="lazy" decoding="async"><span class="muted small">Open full-size Blender render</span></a>`
           : '';
+        if (row.kind === 'api_call') {
+          const d = row.details && typeof row.details === 'object' ? row.details : {};
+          const field = (label, value) => value !== undefined && value !== null && value !== ''
+            ? `<span class="kxko-api-chip"><small>${esc(label)}</small><b>${esc(String(value))}</b></span>` : '';
+          const apiInfo = [
+            field('Stage', d.stage),
+            field('Provider', d.provider),
+            field('Model', d.model),
+            field('Credential', d.credential),
+            field('HTTP', d.http_status || (row.outcome === 'running' ? 'In progress' : 'Not returned')),
+            field('Duration', Number.isFinite(Number(d.elapsed_ms)) && d.elapsed_ms !== undefined ? `${d.elapsed_ms} ms` : ''),
+          ].filter(Boolean).join('');
+          return `<article class="kxko-record kxko-api-attempt"><div class="kxko-api-heading"><strong>API attempt · ${esc(row.outcome)}</strong><span class="muted small">${fmt(row.occurred_at)}</span></div><p>${esc(row.summary)}</p><div class="kxko-api-grid">${apiInfo}</div>${d.detail ? `<p class="kxko-api-error">${esc(d.detail)}</p>` : ''}<details><summary>Technical details</summary><pre>${esc(JSON.stringify(d, null, 2))}</pre></details></article>`;
+        }
         return `<article class="kxko-record"><strong>${esc(row.kind)} · ${esc(row.outcome)}</strong><span class="muted small">${fmt(row.occurred_at)}</span><p>${esc(row.summary)}</p>${image}${row.details ? `<details><summary>Recorded details</summary><pre>${esc(JSON.stringify(row.details, null, 2))}</pre></details>` : ''}</article>`;
       }).join('') : '<p>No recorded activity in this period.</p>';
       await loadArtifacts();
