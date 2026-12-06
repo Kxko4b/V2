@@ -147,11 +147,34 @@
         ${chip('all', 'All')}${chip('failed', 'Failed')}
         <label class="toggle small"><input type="checkbox" data-kx="show-routine" ${view.showRoutine ? 'checked' : ''}> Show file checks (${routineCount})</label>
       </div>
-      ${rows.length ? rows.map((a) => `
+      ${rows.length ? rows.map((a) => {
+        const labels = {
+          roblox_studio: 'Roblox Studio',
+          diary: 'Diary entry',
+          phone_reply: 'Message sent to you',
+          phone_question: 'Question for you',
+          browser_search: 'Web research',
+          browser_open: 'Opened webpage',
+          read_file: 'Read project file',
+          write_file: 'Updated project file',
+          api_call: 'AI model / API attempt'
+        };
+        const outcomes = {
+          succeeded: 'Completed',
+          failed: 'Failed',
+          running: 'In progress',
+          WAITING_FOR_APPROVAL: 'Waiting for approval',
+          DEFERRED: 'Deferred',
+          SUCCESS_NOT_PLAYING: 'Studio connected · not playing',
+          SUCCESS_WITH_DIAGNOSTICS: 'Completed · diagnostics found'
+        };
+        const title = labels[a.kind] || String(a.kind || 'Work').replaceAll('_', ' ');
+        return `
         <div class="kx-row">
-          <div class="kx-row-head"><b>${esc(a.kind)}</b><span class="kx-badge ${esc(a.outcome)}">${esc(a.outcome)}</span><span class="muted small">${esc(fmt(a.occurred_at))}</span></div>
-          <div class="small">${esc(truncate(a.summary, 240))}</div>
-        </div>`).join('') : '<p class="muted small">Nothing to show with these filters.</p>'}`;
+          <div class="kx-row-head"><b>${esc(title)}</b><span class="kx-badge ${esc(String(a.outcome).toLowerCase())}">${esc(outcomes[a.outcome] || a.outcome)}</span><span class="muted small">${esc(fmt(a.occurred_at))}</span></div>
+          <div class="small">${esc(truncate(a.summary, 320))}</div>
+        </div>`;
+      }).join('') : '<p class="muted small">Nothing to show with these filters.</p>'}`;
   }
 
   const artifactUrls = new Map();
