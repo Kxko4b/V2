@@ -133,8 +133,8 @@
         <div class="kx-card-head"><strong>Temporary allow-all</strong><span class="kx-badge ${allowAllActive ? 'approved' : 'pending'}">${allowAllActive ? 'active' : 'off'}</span></div>
         <div class="small">${allowAllActive
           ? 'Automatic approvals are active until ' + esc(fmt(mode.allow_until)) + '.'
-          : 'Automatically approve otherwise-eligible permission requests for the next 10 hours.'}</div>
-        <p class="muted small">Account creation and messages to real people still need a separate exact approval. Kxko’s hard safety checks and Windows/OS permissions are not disabled.</p>
+          : 'Automatically approve permission requests for the next 10 hours, including shell commands and external-file operations.'}</div>
+        <p class="muted small">Account creation and messages to real people still need a separate exact approval. Normal action validation and Windows/UAC prompts remain in place.</p>
         <div class="row">${allowAllActive
           ? '<button class="btn danger small" data-kx="disable-allow-all">Turn off allow-all</button>'
           : '<button class="btn primary small" data-kx="enable-allow-all">Allow everything for 10 hours</button>'}</div>
@@ -419,7 +419,7 @@
   }
 
   async function enableAllowAll() {
-    if (!window.confirm('Allow Kxko to automatically approve otherwise-eligible permission requests for the next 10 hours? Account creation and contacting real people will still require separate approval. Hard safety checks and Windows/OS permissions remain active.')) return;
+    if (!window.confirm('Allow Kxko to automatically approve all permission requests it generates for the next 10 hours? This can include shell commands and changes to files outside its workspace. Account creation and contacting real people still require separate exact approval. Normal action validation and Windows/UAC prompts remain in place.')) return;
     const uid = ownerId();
     if (!uid) return setMsg('Sign in again before changing permission settings.', false);
     const now = new Date();
