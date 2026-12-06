@@ -60,9 +60,11 @@
   // ---------- data ----------
   async function fetchData() {
     await api().ensureFresh?.();
-    const [activities, permissions, messages, thoughts, diary, notifications, artifacts, conversations] = await Promise.all([
+    const [activities, permissions, permissionRules, permissionModes, messages, thoughts, diary, notifications, artifacts, conversations] = await Promise.all([
       api().call('/rest/v1/kxko_activities?select=id,kind,summary,outcome,occurred_at&order=occurred_at.desc&limit=80'),
       api().call('/rest/v1/kxko_permission_requests?select=id,summary,reason,action,status,requested_at,expires_at&order=requested_at.desc&limit=20'),
+      api().call('/rest/v1/kxko_permission_rules?select=id,action_hash,action,summary,created_at&order=created_at.desc&limit=100'),
+      api().call('/rest/v1/kxko_permission_mode?select=allow_until,updated_at&limit=1'),
       api().call('/rest/v1/kxko_messages?select=id,conversation_id,sender,body,status,created_at&order=created_at.desc&limit=40'),
       api().call('/rest/v1/kxko_thoughts?select=id,category,body,created_at&category=neq.diary&order=created_at.desc&limit=12'),
       api().call('/rest/v1/kxko_thoughts?select=id,category,body,created_at&category=eq.diary&order=created_at.desc&limit=12'),
@@ -70,7 +72,11 @@
       api().call('/rest/v1/kxko_artifacts?select=id,title,description,file_name,mime_type,size_bytes,bucket_id,object_path,created_at&order=created_at.desc&limit=12'),
       api().call('/rest/v1/kxko_conversations?select=id,updated_at&order=updated_at.desc&limit=1'),
     ]);
-    view.data = { activities, permissions, messages, thoughts, diary, notifications, artifacts, conversations };
+    view.data = {
+      activities, permissions, permissionRules,
+      permissionMode: permissionModes?.[0] ?? null,
+      messages, thoughts, diary, notifications, artifacts, conversations,
+    };
   }
 
   function summarize(d) {
@@ -120,19 +126,49 @@
       </div>`).join('');
   }
 
-  function renderPermissions(list) {
-    if (!list.length) return '<p class="muted small">No permission requests.</p>';
-    return list.map((p) => {
+  function renderPermissions(list, rules, mode) {
+    const allowAllActive = Date.parse(mode?.allow_until || '') > Date.now();
+    const modePanel = `
+      <div class="kx-card">
+        <div class="kx-card-head"><strong>Temporary allow-all</strong><span class="kx-badge ${allowAllActive ? 'approved' : 'pending'}">${allowAllActive ? 'active' : 'off'}</span></div>
+        <div class="small">${allowAllActive
+          ? 'Automatic approvals are active until ' + esc(fmt(mode.allow_until)) + '.'
+          : 'Automatically approve otherwise-eligible permission requests for the next 10 hours.'}</div>
+        <p class="muted small">Account creation and messages to real people still need a separate exact approval. Kxko’s hard safety checks and Windows/OS permissions are not disabled.</p>
+        <div class="row">${allowAllActive
+          ? '<button class="btn danger small" data-kx="disable-allow-all">Turn off allow-all</button>'
+          : '<button class="btn primary small" data-kx="enable-allow-all">Allow everything for 10 hours</button>'}</div>
+      </div>`;
+    const rulesPanel = rules.length ? `
+      <div class="kx-card">
+        <strong>Always-allowed exact actions</strong>
+        <p class="muted small">Only the exact saved action payload is covered. Changed commands, targets, or arguments need approval again.</p>
+        ${rules.map((rule) => `
+          <div class="kx-row">
+            <div class="kx-row-head"><b>${esc(rule.summary || 'Saved action')}</b><button class="btn danger small" data-kx="revoke-rule" data-id="${esc(rule.id)}">Revoke</button></div>
+            <div class="muted small">Saved ${esc(ago(rule.created_at))}</div>
+            <details><summary class="small">Saved action</summary><pre class="kx-pre">${esc(JSON.stringify(rule.action, null, 2))}</pre></details>
+          </div>`).join('')}
+      </div>` : '';
+    const requestPanel = list.length ? list.map((p) => {
       const canDecide = pending(p);
+      const envelope = p.action && typeof p.action === 'object' ? p.action : {};
+      const requestedAction = envelope.action && typeof envelope.action === 'object' ? envelope.action : {};
+      const canAlwaysAllow = canDecide && requestedAction.type !== 'external_interaction' &&
+        typeof envelope.hash === 'string' && envelope.hash.length > 0;
+      const autoLabel = envelope.authorization_mode === 'always_allowed'
+        ? ' · always allowed'
+        : envelope.authorization_mode === 'temporary_10h' ? ' · 10-hour mode' : '';
       return `
         <div class="kx-card">
           <div class="kx-card-head"><strong>${esc(p.summary)}</strong><span class="kx-badge ${esc(p.status)}">${esc(p.status)}</span></div>
-          <div class="small">${esc(truncate(p.reason, 300))}</div>
+          <div class="small">${esc(truncate(p.reason, 300))}${esc(autoLabel)}</div>
           <div class="muted small">requested ${esc(ago(p.requested_at))}${p.expires_at ? ' · expires ' + esc(fmt(p.expires_at)) : ''}</div>
           <details><summary class="small">Exact action</summary><pre class="kx-pre">${esc(JSON.stringify(p.action, null, 2))}</pre></details>
-          ${canDecide ? `<div class="row"><button class="btn primary small" data-kx="approve" data-id="${esc(p.id)}">Approve</button><button class="btn danger small" data-kx="reject" data-id="${esc(p.id)}">Reject</button></div>` : ''}
+          ${canDecide ? `<div class="row"><button class="btn primary small" data-kx="approve" data-id="${esc(p.id)}">Approve once</button><button class="btn danger small" data-kx="reject" data-id="${esc(p.id)}">Reject</button>${canAlwaysAllow ? `<button class="btn small" data-kx="allow-exact" data-id="${esc(p.id)}">Always allow this exact action</button>` : ''}</div>` : ''}
         </div>`;
-    }).join('');
+    }).join('') : '<p class="muted small">No permission requests.</p>';
+    return modePanel + rulesPanel + requestPanel;
   }
 
   function renderActivities(acts) {
@@ -296,7 +332,7 @@
           <textarea id="kx-draft" maxlength="2000" placeholder="Message Kxko">${esc(draft)}</textarea>
           <button class="btn primary" type="button" data-kx="send">Send</button>
         </div>`, true)}
-      ${section('permissions', 'Permissions', 'one-time approvals for outside-workspace file access and app launches', renderPermissions(d.permissions), true)}
+      ${section('permissions', 'Permissions', 'Approve once, save an exact action, or temporarily enable automatic approvals.', renderPermissions(d.permissions, d.permissionRules || [], d.permissionMode), true)}
       ${section('activity', 'Activity', 'newest first', renderActivities(d.activities), true)}
       ${section('notifications', 'Notifications', unreadCount + ' unread', renderNotifications(d.notifications, unreadCount), true)}
       ${section('thoughts', 'Thoughts', d.thoughts.length + ' latest', renderThoughts(d.thoughts), false)}
@@ -382,6 +418,103 @@
     }
   }
 
+  async function enableAllowAll() {
+    if (!window.confirm('Allow Kxko to automatically approve otherwise-eligible permission requests for the next 10 hours? Account creation and contacting real people will still require separate approval. Hard safety checks and Windows/OS permissions remain active.')) return;
+    const uid = ownerId();
+    if (!uid) return setMsg('Sign in again before changing permission settings.', false);
+    const now = new Date();
+    const allowUntil = new Date(now.getTime() + 10 * 60 * 60 * 1000).toISOString();
+    const existing = view.data?.permissionMode;
+    try {
+      if (existing) {
+        await api().call('/rest/v1/kxko_permission_mode?owner_id=eq.' + encodeURIComponent(uid), {
+          method: 'PATCH', prefer: 'return=minimal',
+          body: { allow_until: allowUntil, updated_at: now.toISOString() },
+        });
+      } else {
+        await api().call('/rest/v1/kxko_permission_mode', {
+          method: 'POST', prefer: 'return=minimal',
+          body: { owner_id: uid, allow_until: allowUntil, updated_at: now.toISOString() },
+        });
+      }
+      await refresh();
+      setMsg('Temporary allow-all is active for 10 hours.', true);
+    } catch (err) {
+      setMsg('Could not enable temporary allow-all: ' + err.message, false);
+    }
+  }
+
+  async function disableAllowAll() {
+    const uid = ownerId();
+    if (!uid) return setMsg('Sign in again before changing permission settings.', false);
+    const now = new Date().toISOString();
+    try {
+      await api().call('/rest/v1/kxko_permission_mode?owner_id=eq.' + encodeURIComponent(uid), {
+        method: 'PATCH', prefer: 'return=minimal',
+        body: { allow_until: now, updated_at: now },
+      });
+      await refresh();
+      setMsg('Temporary allow-all has been turned off.', true);
+    } catch (err) {
+      setMsg('Could not turn off temporary allow-all: ' + err.message, false);
+    }
+  }
+
+  async function allowExactAction(id) {
+    const permission = view.data?.permissions?.find((row) => row.id === id);
+    if (!permission || !pending(permission)) return setMsg('That permission request is no longer pending.', false);
+    const envelope = permission.action && typeof permission.action === 'object' ? permission.action : {};
+    const action = envelope.action;
+    const hash = envelope.hash;
+    if (!action || typeof action !== 'object' || typeof hash !== 'string' || !hash) {
+      return setMsg('This request does not contain a valid exact action fingerprint.', false);
+    }
+    if (action.type === 'external_interaction') {
+      return setMsg('Account creation and messages to real people always require separate exact approval.', false);
+    }
+    const uid = ownerId();
+    if (!uid) return setMsg('Sign in again before saving an always-allow rule.', false);
+    try {
+      const existing = await api().call('/rest/v1/kxko_permission_rules?select=id&action_hash=eq.' + encodeURIComponent(hash) + '&limit=1');
+      if (!existing.length) {
+        await api().call('/rest/v1/kxko_permission_rules', {
+          method: 'POST', prefer: 'return=minimal',
+          body: {
+            owner_id: uid,
+            action_hash: hash,
+            action,
+            summary: permission.summary || 'Always allow this exact action',
+          },
+        });
+      }
+      const now = new Date().toISOString();
+      const updated = await api().call('/rest/v1/kxko_permission_requests?id=eq.' + encodeURIComponent(id) +
+        '&status=eq.pending&expires_at=gt.' + encodeURIComponent(now), {
+        method: 'PATCH', prefer: 'return=representation',
+        body: { status: 'approved', decided_at: now },
+      });
+      if (!Array.isArray(updated) || !updated.length) {
+        throw new Error('The rule was saved, but this request was not approved. Refresh and approve the pending request once.');
+      }
+      await refresh();
+      setMsg('Saved. This exact action is now always allowed; changed arguments or targets will still need approval.', true);
+    } catch (err) {
+      setMsg('Could not save the always-allow rule: ' + err.message, false);
+    }
+  }
+
+  async function revokeAlwaysAllow(id) {
+    try {
+      await api().call('/rest/v1/kxko_permission_rules?id=eq.' + encodeURIComponent(id), {
+        method: 'DELETE', prefer: 'return=minimal',
+      });
+      await refresh();
+      setMsg('Always-allow rule revoked.', true);
+    } catch (err) {
+      setMsg('Could not revoke the rule: ' + err.message, false);
+    }
+  }
+
   async function markAllRead() {
     try {
       await api().call('/rest/v1/kxko_notifications?read_at=is.null', {
@@ -414,6 +547,10 @@
     if (action === 'send') return sendMessage();
     if (action === 'approve') return decide(id, 'approved');
     if (action === 'reject') return decide(id, 'rejected');
+    if (action === 'enable-allow-all') return enableAllowAll();
+    if (action === 'disable-allow-all') return disableAllowAll();
+    if (action === 'allow-exact') return allowExactAction(id);
+    if (action === 'revoke-rule') return revokeAlwaysAllow(id);
     if (action === 'open-artifact') return openArtifact(id);
     if (action === 'mark-read') return markAllRead();
     if (action === 'filter') { view.filter = btn.dataset.value; render(); }
