@@ -491,7 +491,7 @@
       const updated = await api().call('/rest/v1/kxko_permission_requests?id=eq.' + encodeURIComponent(id) +
         '&status=eq.pending&expires_at=gt.' + encodeURIComponent(now), {
         method: 'PATCH', prefer: 'return=representation',
-        body: { status: 'approved', decided_at: now },
+        body: { status: 'approved', decided_at: now, action: { ...permission.action, authorization_mode: 'always_allowed' } },
       });
       if (!Array.isArray(updated) || !updated.length) {
         throw new Error('The rule was saved, but this request was not approved. Refresh and approve the pending request once.');
