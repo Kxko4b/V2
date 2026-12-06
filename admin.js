@@ -225,7 +225,25 @@
           ].filter(Boolean).join('');
           return `<article class="kxko-record kxko-api-attempt"><div class="kxko-api-heading"><strong>API attempt · ${esc(row.outcome)}</strong><span class="muted small">${fmt(row.occurred_at)}</span></div><p>${esc(row.summary)}</p><div class="kxko-api-grid">${apiInfo}</div>${d.detail ? `<p class="kxko-api-error">${esc(d.detail)}</p>` : ''}<details><summary>Technical details</summary><pre>${esc(JSON.stringify(d, null, 2))}</pre></details></article>`;
         }
-        return `<article class="kxko-record"><strong>${esc(row.kind)} · ${esc(row.outcome)}</strong><span class="muted small">${fmt(row.occurred_at)}</span><p>${esc(row.summary)}</p>${image}${row.details ? `<details><summary>Recorded details</summary><pre>${esc(JSON.stringify(row.details, null, 2))}</pre></details>` : ''}</article>`;
+        const labels = {
+          roblox_studio: 'Roblox Studio',
+          diary: 'Diary entry',
+          phone_reply: 'Message sent to you',
+          phone_question: 'Question for you',
+          read_file: 'Read project file',
+          write_file: 'Updated project file',
+          browser_search: 'Research',
+          browser_open: 'Opened webpage',
+          create_blender_scene: 'Created Blender scene',
+          add_blender_objects: 'Updated Blender scene',
+          api_call: 'AI model / API attempt'
+        };
+        const title = labels[row.kind] || String(row.kind || 'Work').replaceAll('_', ' ');
+        const outcomeLabel = row.outcome === 'succeeded' ? 'Completed' : row.outcome === 'failed' ? 'Failed' : row.outcome === 'running' ? 'In progress' : row.outcome;
+        const details = row.details && typeof row.details === 'object' ? row.details : {};
+        const resultDetail = typeof details.result === 'string' ? details.result : '';
+        const detailBlock = resultDetail || (row.details ? JSON.stringify(row.details, null, 2) : '');
+        return `<article class="kxko-record"><strong>${esc(title)} · ${esc(outcomeLabel)}</strong><span class="muted small">${fmt(row.occurred_at)}</span><p>${esc(row.summary || 'Work recorded.')}</p>${image}${detailBlock ? `<details><summary>Technical details</summary><pre>${esc(detailBlock)}</pre></details>` : ''}</article>`;
       }).join('') : '<p>No recorded activity in this period.</p>';
       await loadArtifacts();
     } catch (err) { box.textContent = `Could not load activity: ${err.message}`; }
