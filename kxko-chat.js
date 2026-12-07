@@ -114,16 +114,18 @@
   }
 
   async function decodeImage(file) {
-    if (window.createImageBitmap) return await createImageBitmap(file);
+    if (window.createImageBitmap) {
+      try { return await createImageBitmap(file); }
+      catch (_) { /* Try the browser's regular image decoder, including mobile photo formats. */ }
+    }
     const url = URL.createObjectURL(file);
     try {
-      const image = await new Promise((resolve, reject) => {
+      return await new Promise((resolve, reject) => {
         const element = new Image();
         element.onload = () => resolve(element);
         element.onerror = () => reject(new Error('This browser could not decode the selected photo.'));
         element.src = url;
       });
-      return image;
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -218,6 +220,8 @@
     const clientId = makeId();
     const attachments = [];
     button.disabled = true;
+    input.disabled = true;
+    filesInput.disabled = true;
     setStatus('Sending to Kxko…', true);
     try {
       for (let index = 0; index < files.length; index++) {
@@ -252,6 +256,8 @@
       setStatus('Could not send: ' + error.message, false);
     } finally {
       button.disabled = false;
+      input.disabled = false;
+      filesInput.disabled = false;
     }
   }
 
