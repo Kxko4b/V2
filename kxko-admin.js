@@ -318,11 +318,24 @@
     const el = panelEl();
     const d = view.data;
     if (!el || !d) return;
-    const draft = document.getElementById('kx-draft')?.value ?? view.draft;
+
+    // Keep the live composer node attached across polling renders. Rebuilding
+    // the whole card every 30 seconds used to destroy the focused textarea,
+    // steal focus and make the page feel as though it had reloaded.
+    const existingComposer = el.querySelector('.kx-compose');
+    const draftInput = existingComposer?.querySelector('#kx-draft');
+    const draft = draftInput?.value ?? view.draft;
+
+    const previousChat = el.querySelector('.kx-chat');
+    const previousChatScrollTop = previousChat?.scrollTop ?? 0;
+    const wasNearBottom = previousChat
+      ? previousChat.scrollHeight - previousChat.clientHeight - previousChat.scrollTop < 48
+      : true;
+
     const s = summarize(d);
     const unreadCount = s.unread;
-
-    el.innerHTML = `
+    const next = document.createElement('div');
+    next.innerHTML = `
       <div id="kx-msg" class="admin-msg"></div>
       ${section('artifacts', 'Latest work', d.artifacts.length + ' images and files · previews shown here', renderArtifacts(d.artifacts), true)}
       ${section('status', 'Kxko status', 'updated ' + new Date().toLocaleTimeString() + ' · refreshes every 30 s', renderStatus(s), true)}
@@ -339,6 +352,18 @@
       ${section('diary', 'Diary', d.diary.length + ' latest entries', renderDiary(d.diary), true)}
     `;
 
+    const nextComposer = next.querySelector('.kx-compose');
+    if (existingComposer && nextComposer) {
+      // Moving an existing node preserves the actual textarea, focus, caret,
+      // selection and in-progress draft. Only the surrounding data is replaced.
+      nextComposer.replaceWith(existingComposer);
+    } else if (nextComposer) {
+      const input = nextComposer.querySelector('#kx-draft');
+      if (input) input.value = draft;
+    }
+
+    el.replaceChildren(...next.childNodes);
+
     el.querySelectorAll('details[data-kx-section]').forEach((details) => {
       details.addEventListener('toggle', () => {
         try {
@@ -346,8 +371,13 @@
         } catch (_) {}
       });
     });
+
     const chat = el.querySelector('.kx-chat');
-    if (chat) chat.scrollTop = chat.scrollHeight;
+    if (chat) {
+      chat.scrollTop = wasNearBottom
+        ? chat.scrollHeight
+        : Math.min(previousChatScrollTop, chat.scrollHeight);
+    }
     loadArtifactPreviews(d.artifacts);
   }
 
@@ -398,6 +428,8 @@
         },
       });
       view.draft = '';
+      const input = document.getElementById('kx-draft');
+      if (input) input.value = '';
       await refresh();
       setMsg('Sent. Kxko answers on its next cycle.', true);
     } catch (err) {
