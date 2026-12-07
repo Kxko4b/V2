@@ -319,13 +319,9 @@
     const d = view.data;
     if (!el || !d) return;
 
-    // Keep the live composer node attached across polling renders. Rebuilding
-    // the whole card every 30 seconds used to destroy the focused textarea,
-    // steal focus and make the page feel as though it had reloaded.
-    const existingComposer = el.querySelector('.kx-compose');
-    const draftInput = existingComposer?.querySelector('#kx-draft');
-    const draft = draftInput?.value ?? view.draft;
-
+    // Polling should refresh the data around the composer, never rebuild the
+    // writing field itself. Keep the existing chat section and textarea in
+    // place so typing, focus, selection and the mobile keyboard are undisturbed.
     const previousChat = el.querySelector('.kx-chat');
     const previousChatScrollTop = previousChat?.scrollTop ?? 0;
     const wasNearBottom = previousChat
@@ -342,7 +338,7 @@
       ${section('chat', 'Chat', s.waiting ? 'Kxko has not answered yet' : 'latest 30 messages', `
         <div class="kx-chat">${renderChat(d.messages)}</div>
         <div class="kx-compose">
-          <textarea id="kx-draft" maxlength="2000" placeholder="Message Kxko">${esc(draft)}</textarea>
+          <textarea id="kx-draft" maxlength="2000" placeholder="Message Kxko">${esc(view.draft)}</textarea>
           <button class="btn primary" type="button" data-kx="send">Send</button>
         </div>`, true)}
       ${section('permissions', 'Permissions', 'Approve once, save an exact action, or temporarily enable automatic approvals.', renderPermissions(d.permissions, d.permissionRules || [], d.permissionMode), true)}
@@ -352,32 +348,46 @@
       ${section('diary', 'Diary', d.diary.length + ' latest entries', renderDiary(d.diary), true)}
     `;
 
-    const nextComposer = next.querySelector('.kx-compose');
-    if (existingComposer && nextComposer) {
-      // Moving an existing node preserves the actual textarea, focus, caret,
-      // selection and in-progress draft. Only the surrounding data is replaced.
-      nextComposer.replaceWith(existingComposer);
-    } else if (nextComposer) {
-      const input = nextComposer.querySelector('#kx-draft');
-      if (input) input.value = draft;
-    }
+    for (const freshSection of Array.from(next.querySelectorAll('details[data-kx-section]'))) {
+      const key = freshSection.dataset.kxSection;
+      const currentSection = el.querySelector(`details[data-kx-section="${CSS.escape(key)}"]`);
 
-    el.replaceChildren(...next.childNodes);
+      if (key === 'chat' && currentSection) {
+        // Update only the message history and metadata. The composer remains
+        // continuously connected to the document and is not reset or refocused.
+        const currentTitle = currentSection.querySelector('.kx-section-summary b');
+        const freshTitle = freshSection.querySelector('.kx-section-summary b');
+        if (currentTitle && freshTitle) currentTitle.textContent = freshTitle.textContent;
 
-    el.querySelectorAll('details[data-kx-section]').forEach((details) => {
-      details.addEventListener('toggle', () => {
+        const currentMeta = currentSection.querySelector('.kx-section-summary small');
+        const freshMeta = freshSection.querySelector('.kx-section-summary small');
+        if (currentMeta && freshMeta) currentMeta.textContent = freshMeta.textContent;
+        else if (currentMeta && !freshMeta) currentMeta.remove();
+        else if (!currentMeta && freshMeta) {
+          currentSection.querySelector('.kx-section-summary > span')?.append(freshMeta);
+        }
+
+        const currentChat = currentSection.querySelector('.kx-chat');
+        const freshChat = freshSection.querySelector('.kx-chat');
+        if (currentChat && freshChat) currentChat.innerHTML = freshChat.innerHTML;
+        if (currentChat) {
+          currentChat.scrollTop = wasNearBottom
+            ? currentChat.scrollHeight
+            : Math.min(previousChatScrollTop, currentChat.scrollHeight);
+        }
+        continue;
+      }
+
+      if (currentSection) currentSection.replaceWith(freshSection);
+      else el.append(freshSection);
+
+      freshSection.addEventListener('toggle', () => {
         try {
-          localStorage.setItem('kxko-dashboard-section-' + details.dataset.kxSection, details.open ? 'open' : 'closed');
+          localStorage.setItem('kxko-dashboard-section-' + freshSection.dataset.kxSection, freshSection.open ? 'open' : 'closed');
         } catch (_) {}
       });
-    });
-
-    const chat = el.querySelector('.kx-chat');
-    if (chat) {
-      chat.scrollTop = wasNearBottom
-        ? chat.scrollHeight
-        : Math.min(previousChatScrollTop, chat.scrollHeight);
     }
+
     loadArtifactPreviews(d.artifacts);
   }
 
