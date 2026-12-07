@@ -96,9 +96,10 @@
     try {
       await api().ensureFresh();
       const rows = await api().call(
-        '/rest/v1/kxko_messages?select=id,conversation_id,sender,message_type,body,attachments,created_at&order=created_at.asc&limit=300'
+        '/rest/v1/kxko_messages?select=id,conversation_id,sender,message_type,body,attachments,created_at&order=created_at.desc&limit=100'
       );
-      state.conversationId = rows.length ? rows[rows.length - 1].conversation_id : state.conversationId;
+      state.conversationId = rows.length ? rows[0].conversation_id : state.conversationId;
+      rows.reverse();
       const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 100;
       const html = await Promise.all(rows.map(renderMessage));
       feed.innerHTML = html.length
