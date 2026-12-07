@@ -83,6 +83,7 @@
     if (ALIASES[tab]) [tab, sub] = ALIASES[tab];
     if (!$(`#view-${tab}`)) tab = 'dashboard';
     if (tab === 'admin' && !isAdminUser()) tab = 'dashboard';
+    if (tab === 'kxko-chat' && !isAdminUser()) tab = 'dashboard';
     if (tab === 'planner' && !canSeePlanner()) tab = 'dashboard';
     currentTab = tab;
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
@@ -97,6 +98,7 @@
       else if (tab === 'rides') { if (current === 'history') renderRides(); else renderRideIdle(); }
       else if (tab === 'planner') { if (current === 'school') window.KB_TIMETABLE?.refresh(); else window.KB_TODAY?.refresh(); }
       else if (tab === 'admin') window.KB_ADMIN?.refresh();
+      else if (tab === 'kxko-chat') window.KB_KXKO_CHAT?.refresh();
       else if (tab === 'settings') renderSettings();
     } catch (err) { console.error('Kxko: could not draw', tab, err); }
     if (!(tab === 'study' && current === 'quiz')) stopQuizTimer();
@@ -886,7 +888,7 @@
 
   // ---------- offline ----------
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js?v=kb5-v23').catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=kb5-v29').catch(() => {});
   }
 
 
@@ -1173,8 +1175,10 @@
 
   function refreshAdminTab() {
     document.querySelector('[data-tab="admin"]')?.classList.toggle('hidden', !isAdminUser());
+    document.querySelector('[data-tab="kxko-chat"]')?.classList.toggle('hidden', !isAdminUser());
     document.querySelector('[data-tab="planner"]')?.classList.toggle('hidden', !canSeePlanner());
     if (!isAdminUser() && currentTab === 'admin') go('dashboard');
+    if (!isAdminUser() && currentTab === 'kxko-chat') go('dashboard');
     if (!canSeePlanner() && currentTab === 'planner') go('dashboard');
     applyTabPrefs();
   }
@@ -1191,9 +1195,10 @@
     }
   };
   window.KB_OPEN_KXKO_ADMIN = () => {
-    document.querySelector('[data-tab="admin"]')?.click();
-    setTimeout(() => document.querySelector('[data-admin-tab="kxko"]')?.click(), 150);
+    go('kxko-chat');
+    setTimeout(() => window.KB_KXKO_CHAT?.refresh?.(), 150);
   };
+  window.KB_OPEN_KXKO_CHAT = window.KB_OPEN_KXKO_ADMIN;
   window.kbApi = { rides, call: sbCall, ensureFresh, session: sbSession, SB, esc, isOwner, moduleOn, setModule, weatherPlace, setWeatherPlace, modules: () => CFG.modules, ownerEmail: () => CFG.ownerEmail };
 
   function renderAccount() {
@@ -1268,7 +1273,7 @@
 
   // ---------- App preferences (Settings → Look) ----------
   const PREFS_KEY = 'kb5.prefs';
-  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', settings: 'Settings' };
+  const TAB_LABELS = { dashboard: 'Home', study: 'Study', rides: 'Rides', planner: 'Planner', admin: 'Admin', 'kxko-chat': 'Kxko', settings: 'Settings' };
   const ACCENTS = ['#c6f432', '#7dd3fc', '#f9a8d4', '#fbbf24', '#fb923c', '#a7f3d0', '#c4b5fd', '#f87171'];
   const SUBJECT_PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#f87171', '#2dd4bf', '#fb923c', '#94a3b8', '#c6f432'];
   const DEFAULT_PREFS = { accent: '#c6f432', density: 'comfortable', defaultTab: 'dashboard', hiddenTabs: [], subjectColors: {} };

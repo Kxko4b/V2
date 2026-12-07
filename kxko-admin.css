@@ -165,3 +165,7 @@
   overflow-wrap: anywhere;
   line-height: 1.55;
 }
+
+.kx-open-chat-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.kx-open-chat-note p { margin: 0; }
+@media (max-width: 520px) { .kx-open-chat-note { align-items: stretch; flex-direction: column; } }

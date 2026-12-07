@@ -16,9 +16,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=kb5-v25">
+  <link rel="stylesheet" href="styles.css?v=kb5-v29">
   <link rel="stylesheet" href="ui-cleanup.css">
   <link rel="stylesheet" href="kxko-admin.css">
+  <link rel="stylesheet" href="kxko-chat.css?v=kb5-v29">
 </head>
 <body>
   <div class="shell">
@@ -304,6 +305,40 @@
       </div>
     </section>
 
+    <!-- Dedicated Kxko Chat -->
+    <section class="view" id="view-kxko-chat" data-title="Kxko Chat">
+      <div class="panel kxko-chat-shell">
+        <div class="head kxko-chat-heading">
+          <div>
+            <h2>Chat with Kxko</h2>
+            <p class="muted small">Ask questions, share worksheet photos, get explanations and practise topics together.</p>
+          </div>
+          <button class="btn small" id="kxko-chat-refresh" type="button">Refresh</button>
+        </div>
+        <div class="kxko-chat-quick-prompts" aria-label="Learning shortcuts">
+          <button class="filter" type="button" data-kxko-prompt="Please explain what each exercise is asking me to do, then guide me through the first one step by step.">Explain a worksheet</button>
+          <button class="filter" type="button" data-kxko-prompt="Help me learn this topic step by step. Ask me one question at a time and check my answers.">Help me learn</button>
+          <button class="filter" type="button" data-kxko-prompt="Please check my answer and explain any mistakes clearly.">Check my answer</button>
+          <button class="filter" type="button" data-kxko-prompt="Please solve the exercises and explain how you got each answer.">Solve with explanations</button>
+        </div>
+        <div id="kxko-chat-messages" class="kxko-chat-feed muted small" aria-live="polite">Loading conversation…</div>
+        <form id="kxko-chat-form" class="kxko-chat-compose">
+          <div id="kxko-chat-attachment-preview" class="kxko-chat-attachment-preview" aria-live="polite"></div>
+          <label class="kxko-chat-file-label">Attach photos
+            <input id="kxko-chat-files" type="file" accept="image/*" multiple>
+            <small class="muted">Up to 4 images · 8 MB each · mobile photos are converted when supported</small>
+          </label>
+          <label class="admin-label" for="kxko-chat-input">Message Kxko</label>
+          <textarea id="kxko-chat-input" maxlength="4000" placeholder="Ask Kxko anything, or attach a worksheet photo…"></textarea>
+          <div class="kxko-chat-compose-row">
+            <small class="muted">Your photos are stored privately and analysed on your PC.</small>
+            <button class="btn primary" id="kxko-chat-send" type="submit">Send</button>
+          </div>
+          <div id="kxko-chat-status" class="admin-msg" aria-live="polite"></div>
+        </form>
+      </div>
+    </section>
+
     <!-- SETTINGS -->
     <!-- (owner settings panel is shown only to the owner account) -->
     <section class="view" id="view-settings" data-title="Settings">
@@ -391,20 +426,22 @@
     <button class="tab" data-tab="rides"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>Rides</span></button>
     <button class="tab hidden" data-tab="planner"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>Planner</span></button>
     <button class="tab hidden" data-tab="admin"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Admin</span></button>
+    <button class="tab hidden" data-tab="kxko-chat"><svg viewBox="0 0 24 24"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 3v-3H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z"/><path d="M7 9h10M7 13h7"/></svg><span>Kxko</span></button>
     <button class="tab" data-tab="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg><span>Settings</span></button>
   </nav>
 
   <script src="data/config.js"></script>
   <script src="data/content.js"></script>
   <script src="math.js?v=kb5-v21"></script>
-  <script src="app.js?v=kb5-v25"></script>
+  <script src="app.js?v=kb5-v29"></script>
   <script src="server.js"></script>
   <script src="live.js"></script>
-  <script src="admin.js?v=kb5-v26"></script>
+  <script src="admin.js?v=kb5-v29"></script>
   <script src="timetable.js"></script>
   <script src="briefing.js"></script>
   <script src="today.js"></script>
   <script src="ridedetail.js"></script>
-  <script src="kxko-admin.js?v=kb5-v27"></script>
+  <script src="kxko-admin.js?v=kb5-v29"></script>
+  <script src="kxko-chat.js?v=kb5-v29"></script>
 </body>
 </html>

@@ -319,9 +319,8 @@
     const d = view.data;
     if (!el || !d) return;
 
-    // Polling should refresh the data around the composer, never rebuild the
-    // writing field itself. Keep the existing chat section and textarea in
-    // place so typing, focus, selection and the mobile keyboard are undisturbed.
+    // The dedicated Kxko tab owns the composer. This control card only refreshes
+    // the recent message history and never replaces an active chat input.
     const previousChat = el.querySelector('.kx-chat');
     const previousChatScrollTop = previousChat?.scrollTop ?? 0;
     const wasNearBottom = previousChat
@@ -335,11 +334,13 @@
       <div id="kx-msg" class="admin-msg"></div>
       ${section('artifacts', 'Latest work', d.artifacts.length + ' images and files · previews shown here', renderArtifacts(d.artifacts), true)}
       ${section('status', 'Kxko status', 'updated ' + new Date().toLocaleTimeString() + ' · refreshes every 30 s', renderStatus(s), true)}
-      ${section('chat', 'Chat', s.waiting ? 'Kxko has not answered yet' : 'latest 30 messages', `
-        <div class="kx-chat">${renderChat(d.messages)}</div>
-        <div class="kx-compose">
-          <textarea id="kx-draft" maxlength="2000" placeholder="Message Kxko">${esc(view.draft)}</textarea>
-          <button class="btn primary" type="button" data-kx="send">Send</button>
+      ${section('chat', 'Recent conversation', s.waiting ? 'Kxko has not answered yet' : 'latest 30 messages', `
+        <div class="kx-chat">
+          ${renderChat(d.messages)}
+          <div class="kx-open-chat-note">
+            <p class="muted small">Use the dedicated Kxko tab to chat, attach photos and get learning help.</p>
+            <button class="btn primary" type="button" data-kx="open-chat">Open Kxko Chat</button>
+          </div>
         </div>`, true)}
       ${section('permissions', 'Permissions', 'Approve once, save an exact action, or temporarily enable automatic approvals.', renderPermissions(d.permissions, d.permissionRules || [], d.permissionMode), true)}
       ${section('activity', 'Activity', 'newest first', renderActivities(d.activities), true)}
@@ -587,6 +588,7 @@
     const action = btn.dataset.kx;
     const id = btn.dataset.id;
     if (action === 'send') return sendMessage();
+    if (action === 'open-chat') return window.KB_OPEN_KXKO_ADMIN?.();
     if (action === 'approve') return decide(id, 'approved');
     if (action === 'reject') return decide(id, 'rejected');
     if (action === 'enable-allow-all') return enableAllowAll();
