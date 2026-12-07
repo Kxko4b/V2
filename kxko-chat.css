@@ -40,7 +40,7 @@
   border-radius: 12px;
   background: var(--bg-2);
 }
-.kxko-chat-empty { padding: 30px 16px; text-align: center; color: var(--muted); }
+.kxko-chat-empty { padding: 30px 16px; text-align: center; color: var(--dim); }
 .kxko-chat-empty p { margin: 8px auto 0; max-width: 420px; }
 .kxko-chat-compose { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
 .kxko-chat-compose textarea {
