@@ -318,18 +318,27 @@
     const el = panelEl();
     const d = view.data;
     if (!el || !d) return;
-    const draft = document.getElementById('kx-draft')?.value ?? view.draft;
+
+    // Polling should refresh the data around the composer, never rebuild the
+    // writing field itself. Keep the existing chat section and textarea in
+    // place so typing, focus, selection and the mobile keyboard are undisturbed.
+    const previousChat = el.querySelector('.kx-chat');
+    const previousChatScrollTop = previousChat?.scrollTop ?? 0;
+    const wasNearBottom = previousChat
+      ? previousChat.scrollHeight - previousChat.clientHeight - previousChat.scrollTop < 48
+      : true;
+
     const s = summarize(d);
     const unreadCount = s.unread;
-
-    el.innerHTML = `
+    const next = document.createElement('div');
+    next.innerHTML = `
       <div id="kx-msg" class="admin-msg"></div>
       ${section('artifacts', 'Latest work', d.artifacts.length + ' images and files · previews shown here', renderArtifacts(d.artifacts), true)}
       ${section('status', 'Kxko status', 'updated ' + new Date().toLocaleTimeString() + ' · refreshes every 30 s', renderStatus(s), true)}
       ${section('chat', 'Chat', s.waiting ? 'Kxko has not answered yet' : 'latest 30 messages', `
         <div class="kx-chat">${renderChat(d.messages)}</div>
         <div class="kx-compose">
-          <textarea id="kx-draft" maxlength="2000" placeholder="Message Kxko">${esc(draft)}</textarea>
+          <textarea id="kx-draft" maxlength="2000" placeholder="Message Kxko">${esc(view.draft)}</textarea>
           <button class="btn primary" type="button" data-kx="send">Send</button>
         </div>`, true)}
       ${section('permissions', 'Permissions', 'Approve once, save an exact action, or temporarily enable automatic approvals.', renderPermissions(d.permissions, d.permissionRules || [], d.permissionMode), true)}
@@ -339,15 +348,46 @@
       ${section('diary', 'Diary', d.diary.length + ' latest entries', renderDiary(d.diary), true)}
     `;
 
-    el.querySelectorAll('details[data-kx-section]').forEach((details) => {
-      details.addEventListener('toggle', () => {
+    for (const freshSection of Array.from(next.querySelectorAll('details[data-kx-section]'))) {
+      const key = freshSection.dataset.kxSection;
+      const currentSection = el.querySelector(`details[data-kx-section="${CSS.escape(key)}"]`);
+
+      if (key === 'chat' && currentSection) {
+        // Update only the message history and metadata. The composer remains
+        // continuously connected to the document and is not reset or refocused.
+        const currentTitle = currentSection.querySelector('.kx-section-summary b');
+        const freshTitle = freshSection.querySelector('.kx-section-summary b');
+        if (currentTitle && freshTitle) currentTitle.textContent = freshTitle.textContent;
+
+        const currentMeta = currentSection.querySelector('.kx-section-summary small');
+        const freshMeta = freshSection.querySelector('.kx-section-summary small');
+        if (currentMeta && freshMeta) currentMeta.textContent = freshMeta.textContent;
+        else if (currentMeta && !freshMeta) currentMeta.remove();
+        else if (!currentMeta && freshMeta) {
+          currentSection.querySelector('.kx-section-summary > span')?.append(freshMeta);
+        }
+
+        const currentChat = currentSection.querySelector('.kx-chat');
+        const freshChat = freshSection.querySelector('.kx-chat');
+        if (currentChat && freshChat) currentChat.innerHTML = freshChat.innerHTML;
+        if (currentChat) {
+          currentChat.scrollTop = wasNearBottom
+            ? currentChat.scrollHeight
+            : Math.min(previousChatScrollTop, currentChat.scrollHeight);
+        }
+        continue;
+      }
+
+      if (currentSection) currentSection.replaceWith(freshSection);
+      else el.append(freshSection);
+
+      freshSection.addEventListener('toggle', () => {
         try {
-          localStorage.setItem('kxko-dashboard-section-' + details.dataset.kxSection, details.open ? 'open' : 'closed');
+          localStorage.setItem('kxko-dashboard-section-' + freshSection.dataset.kxSection, freshSection.open ? 'open' : 'closed');
         } catch (_) {}
       });
-    });
-    const chat = el.querySelector('.kx-chat');
-    if (chat) chat.scrollTop = chat.scrollHeight;
+    }
+
     loadArtifactPreviews(d.artifacts);
   }
 
@@ -398,6 +438,8 @@
         },
       });
       view.draft = '';
+      const input = document.getElementById('kx-draft');
+      if (input) input.value = '';
       await refresh();
       setMsg('Sent. Kxko answers on its next cycle.', true);
     } catch (err) {
