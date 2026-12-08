@@ -60,22 +60,45 @@
   // ---------- data ----------
   async function fetchData() {
     await api().ensureFresh?.();
-    const [activities, permissions, permissionRules, permissionModes, messages, thoughts, diary, notifications, artifacts, conversations] = await Promise.all([
-      api().call('/rest/v1/kxko_activities?select=id,kind,summary,outcome,occurred_at&order=occurred_at.desc&limit=80'),
-      api().call('/rest/v1/kxko_permission_requests?select=id,summary,reason,action,status,requested_at,expires_at&order=requested_at.desc&limit=20'),
-      api().call('/rest/v1/kxko_permission_rules?select=id,action_hash,action,summary,created_at&order=created_at.desc&limit=100'),
-      api().call('/rest/v1/kxko_permission_mode?select=allow_until,updated_at&limit=1'),
-      api().call('/rest/v1/kxko_messages?select=id,conversation_id,sender,body,status,created_at&order=created_at.desc&limit=40'),
-      api().call('/rest/v1/kxko_thoughts?select=id,category,body,created_at&category=neq.diary&order=created_at.desc&limit=12'),
-      api().call('/rest/v1/kxko_thoughts?select=id,category,body,created_at&category=eq.diary&order=created_at.desc&limit=12'),
-      api().call('/rest/v1/kxko_notifications?select=id,kind,title,body,created_at,read_at&order=created_at.desc&limit=20'),
-      api().call('/rest/v1/kxko_artifacts?select=id,title,description,file_name,mime_type,size_bytes,bucket_id,object_path,created_at&order=created_at.desc&limit=12'),
-      api().call('/rest/v1/kxko_conversations?select=id,updated_at&order=updated_at.desc&limit=1'),
-    ]);
+    const queries = [
+      ['activities', '/rest/v1/kxko_activities?select=id,kind,summary,outcome,occurred_at&order=occurred_at.desc&limit=80'],
+      ['permissions', '/rest/v1/kxko_permission_requests?select=id,summary,reason,action,status,requested_at,expires_at&order=requested_at.desc&limit=20'],
+      ['permission rules', '/rest/v1/kxko_permission_rules?select=id,action_hash,action,summary,created_at&order=created_at.desc&limit=100'],
+      ['10-hour permission mode', '/rest/v1/kxko_permission_mode?select=allow_until,updated_at&limit=1'],
+      ['messages', '/rest/v1/kxko_messages?select=id,conversation_id,sender,body,status,created_at&order=created_at.desc&limit=40'],
+      ['thoughts', '/rest/v1/kxko_thoughts?select=id,category,body,created_at&category=neq.diary&order=created_at.desc&limit=12'],
+      ['diary', '/rest/v1/kxko_thoughts?select=id,category,body,created_at&category=eq.diary&order=created_at.desc&limit=12'],
+      ['notifications', '/rest/v1/kxko_notifications?select=id,kind,title,body,created_at,read_at&order=created_at.desc&limit=20'],
+      ['artifacts', '/rest/v1/kxko_artifacts?select=id,title,description,file_name,mime_type,size_bytes,bucket_id,object_path,created_at&order=created_at.desc&limit=12'],
+      ['conversations', '/rest/v1/kxko_conversations?select=id,updated_at&order=updated_at.desc&limit=1'],
+    ];
+    // One missing/temporarily unavailable table must not blank the entire card.
+    // In particular, keep the permission panel renderable if a secondary feed
+    // (thoughts, artifacts, notifications) is unavailable.
+    const results = await Promise.allSettled(queries.map(([, url]) => api().call(url)));
+    const values = {};
+    const errors = [];
+    results.forEach((result, index) => {
+      const [name] = queries[index];
+      if (result.status === 'fulfilled') {
+        values[name] = Array.isArray(result.value) ? result.value : [];
+      } else {
+        values[name] = [];
+        errors.push(name + ': ' + String(result.reason?.message || result.reason || 'load failed'));
+      }
+    });
     view.data = {
-      activities, permissions, permissionRules,
-      permissionMode: permissionModes?.[0] ?? null,
-      messages, thoughts, diary, notifications, artifacts, conversations,
+      activities: values.activities,
+      permissions: values.permissions,
+      permissionRules: values['permission rules'],
+      permissionMode: values['10-hour permission mode']?.[0] ?? null,
+      messages: values.messages,
+      thoughts: values.thoughts,
+      diary: values.diary,
+      notifications: values.notifications,
+      artifacts: values.artifacts,
+      conversations: values.conversations,
+      loadErrors: errors,
     };
   }
 
@@ -332,21 +355,22 @@
     const next = document.createElement('div');
     next.innerHTML = `
       <div id="kx-msg" class="admin-msg"></div>
-      ${section('artifacts', 'Latest work', d.artifacts.length + ' images and files · previews shown here', renderArtifacts(d.artifacts), true)}
+      ${d.loadErrors?.length ? '<div class="admin-msg bad">Some Kxko feeds could not load: ' + esc(d.loadErrors.join(' · ')) + '. Core status and permissions remain available where their tables respond.</div>' : ''}
       ${section('status', 'Kxko status', 'updated ' + new Date().toLocaleTimeString() + ' · refreshes every 30 s', renderStatus(s), true)}
+      ${section('permissions', 'Permissions & automatic approval', '10-hour allow-all, exact-action rules and pending requests.', renderPermissions(d.permissions, d.permissionRules || [], d.permissionMode), true)}
       ${section('chat', 'Recent conversation', s.waiting ? 'Kxko has not answered yet' : 'latest 30 messages', `
         <div class="kx-chat">
           ${renderChat(d.messages)}
           <div class="kx-open-chat-note">
-            <p class="muted small">Use the dedicated Kxko tab to chat, attach photos and get learning help.</p>
+            <p class="muted small">Use Kxko Chat for the full conversation and photo attachments.</p>
             <button class="btn primary" type="button" data-kx="open-chat">Open Kxko Chat</button>
           </div>
-        </div>`, true)}
-      ${section('permissions', 'Permissions', 'Approve once, save an exact action, or temporarily enable automatic approvals.', renderPermissions(d.permissions, d.permissionRules || [], d.permissionMode), true)}
-      ${section('activity', 'Activity', 'newest first', renderActivities(d.activities), true)}
-      ${section('notifications', 'Notifications', unreadCount + ' unread', renderNotifications(d.notifications, unreadCount), true)}
+        </div>`, false)}
+      ${section('activity', 'Activity', 'newest first', renderActivities(d.activities), false)}
+      ${section('artifacts', 'Latest work', d.artifacts.length + ' images and files · previews shown here', renderArtifacts(d.artifacts), false)}
+      ${section('notifications', 'Notifications', unreadCount + ' unread', renderNotifications(d.notifications, unreadCount), false)}
       ${section('thoughts', 'Thoughts', d.thoughts.length + ' latest', renderThoughts(d.thoughts), false)}
-      ${section('diary', 'Diary', d.diary.length + ' latest entries', renderDiary(d.diary), true)}
+      ${section('diary', 'Diary', d.diary.length + ' latest entries', renderDiary(d.diary), false)}
     `;
 
     for (const freshSection of Array.from(next.querySelectorAll('details[data-kx-section]'))) {
