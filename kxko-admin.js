@@ -356,8 +356,8 @@
     next.innerHTML = `
       <div id="kx-msg" class="admin-msg"></div>
       ${d.loadErrors?.length ? '<div class="admin-msg bad">Some Kxko feeds could not load: ' + esc(d.loadErrors.join(' · ')) + '. Core status and permissions remain available where their tables respond.</div>' : ''}
-      ${section('status', 'Kxko status', 'updated ' + new Date().toLocaleTimeString() + ' · refreshes every 30 s', renderStatus(s), true)}
       ${section('permissions', 'Permissions & automatic approval', '10-hour allow-all, exact-action rules and pending requests.', renderPermissions(d.permissions, d.permissionRules || [], d.permissionMode), true)}
+      ${section('status', 'Kxko status', 'updated ' + new Date().toLocaleTimeString() + ' · refreshes every 30 s', renderStatus(s), true)}
       ${section('chat', 'Recent conversation', s.waiting ? 'Kxko has not answered yet' : 'latest 30 messages', `
         <div class="kx-chat">
           ${renderChat(d.messages)}
