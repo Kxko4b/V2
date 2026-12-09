@@ -49,6 +49,9 @@
 
   const view = { data: null, draft: '', filter: 'all', showRoutine: false };
   let timer = null;
+  let consecutiveLoadFailures = 0;
+  let retryAfter = 0;
+  let refreshInFlight = false;
 
   function setMsg(text, ok) {
     const el = document.getElementById('kx-msg');
@@ -355,7 +358,11 @@
     const next = document.createElement('div');
     next.innerHTML = `
       <div id="kx-msg" class="admin-msg"></div>
-      ${d.loadErrors?.length ? '<div class="admin-msg bad">Some Kxko feeds could not load: ' + esc(d.loadErrors.join(' · ')) + '. Core status and permissions remain available where their tables respond.</div>' : ''}
+      ${d.loadErrors?.length >= 10
+        ? '<div class="admin-msg bad">Supabase Data API is unavailable (503). Kxko data is preserved server-side; this dashboard will retry automatically. <button class="btn small" type="button" data-kx="retry">Retry now</button></div>'
+        : d.loadErrors?.length
+          ? '<div class="admin-msg bad">Some Kxko feeds could not load: ' + esc(d.loadErrors.join(' · ')) + '. Other feeds remain available.</div>'
+          : ''}
       ${section('permissions', 'Permissions & automatic approval', '10-hour allow-all, exact-action rules and pending requests.', renderPermissions(d.permissions, d.permissionRules || [], d.permissionMode), true)}
       ${section('status', 'Kxko status', 'updated ' + new Date().toLocaleTimeString() + ' · refreshes every 30 s', renderStatus(s), true)}
       ${section('chat', 'Recent conversation', s.waiting ? 'Kxko has not answered yet' : 'latest 30 messages', `
@@ -417,13 +424,29 @@
   }
 
   // ---------- refresh and timer ----------
-  async function refresh() {
-    if (!isAdmin()) return;
+  async function refresh(force = false) {
+    if (!isAdmin() || refreshInFlight) return;
+    if (!force && Date.now() < retryAfter) return;
+    refreshInFlight = true;
     try {
       await fetchData();
+      const allFeedsUnavailable = (view.data?.loadErrors?.length || 0) >= 10;
+      if (allFeedsUnavailable) {
+        consecutiveLoadFailures += 1;
+        const delay = Math.min(300000, 30000 * (2 ** Math.min(consecutiveLoadFailures, 4)));
+        retryAfter = Date.now() + delay;
+        render();
+        setMsg('Supabase Data API is returning 503 errors. The dashboard will retry automatically in ' +
+          Math.round(delay / 1000) + ' seconds. Use Retry now to check sooner.', false);
+        return;
+      }
+      consecutiveLoadFailures = 0;
+      retryAfter = 0;
       render();
     } catch (err) {
       setMsg('Could not load Kxko data: ' + err.message, false);
+    } finally {
+      refreshInFlight = false;
     }
   }
 
@@ -611,6 +634,7 @@
     if (!btn) return;
     const action = btn.dataset.kx;
     const id = btn.dataset.id;
+    if (action === 'retry') return refresh(true);
     if (action === 'send') return sendMessage();
     if (action === 'open-chat') return window.KB_OPEN_KXKO_ADMIN?.();
     if (action === 'approve') return decide(id, 'approved');
