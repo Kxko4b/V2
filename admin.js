@@ -15,7 +15,11 @@
   const isAdmin = () => api().isOwner() && api().moduleOn('admin');
   const fmt = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 
-  function setMsg(el, text, ok) { el.textContent = text; el.className = `admin-msg ${ok ? 'ok' : 'bad'}`; }
+  function setMsg(el, text, ok) {
+    if (!el) return;
+    el.textContent = text;
+    el.className = `admin-msg ${ok ? 'ok' : 'bad'}`;
+  }
 
   // ---------- sub-tabs ----------
   let active = 'examples';
@@ -297,7 +301,10 @@
       catch (_) { unsent.push(row); }
     }
     saveMessageQueue(unsent);
-    if (queue.length !== unsent.length) $('#kxko-message-status').textContent = 'Offline messages sent.';
+    if (queue.length !== unsent.length) {
+      const status = $('#kxko-message-status');
+      if (status) status.textContent = 'Offline messages sent.';
+    }
   }
 
   $('#kxko-message-form')?.addEventListener('submit', async (event) => {
