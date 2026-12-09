@@ -103,6 +103,10 @@
   }));
 
   async function loadKxko() {
+    // The Kxko dashboard is now owned by kxko-admin.js. The legacy admin.js
+    // Kxko panes were removed from index.html; do not issue duplicate requests
+    // or dereference their missing DOM nodes.
+    if (!$('#kxko-message-form') || !$('#kxko-notifications')) return;
     if (!isAdmin() || active !== 'kxko') return;
     const jobs = [loadNotifications()];
     if (kxkoPane === 'conversation') jobs.push(loadConversation());
@@ -296,15 +300,15 @@
     if (queue.length !== unsent.length) $('#kxko-message-status').textContent = 'Offline messages sent.';
   }
 
-  $('#kxko-message-form').addEventListener('submit', async (event) => {
+  $('#kxko-message-form')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     const input = $('#kxko-message');
     try { await sendKxkoMessage(input.value); input.value = ''; }
     catch (err) { setMsg($('#kxko-message-status'), `Could not send: ${err.message}`, false); }
   });
-  $('#kxko-activity-period').addEventListener('change', loadActivity);
-  $('#kxko-refresh').addEventListener('click', loadKxko);
-  $('#kxko-stop').addEventListener('click', async () => {
+  $('#kxko-activity-period')?.addEventListener('change', loadActivity);
+  $('#kxko-refresh')?.addEventListener('click', loadKxko);
+  $('#kxko-stop')?.addEventListener('click', async () => {
     try { await sendKxkoMessage('not today'); setMsg($('#kxko-message-status'), 'Stop sent. Kxko will pause autonomous work.', true); }
     catch (err) { setMsg($('#kxko-message-status'), `Could not stop Kxko: ${err.message}`, false); }
   });
