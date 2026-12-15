@@ -7,6 +7,7 @@
   const MAX_IMAGES = 4;
   const MAX_BYTES = 8 * 1024 * 1024;
   const POLL_MS = 4000;
+  const LIVE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
   const $ = (selector) => document.querySelector(selector);
   const api = () => window.kbApi;
   const esc = (value) => api().esc(value ?? '');
@@ -16,6 +17,7 @@
     timer: null,
     signedUrls: new Map(),
     previewUrls: [],
+    stepsOpen: false,
   };
 
   const viewActive = () => $('#view-kxko-chat')?.classList.contains('active') === true;
@@ -33,6 +35,81 @@
   const fmt = (value) => value ? new Date(value).toLocaleString(undefined, {
     day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
   }) : '';
+
+  const duration = (ms) => {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return (h ? h + 'h ' : '') + (h || m ? m + 'm ' : '') + s + 's';
+  };
+
+  function tick() {
+    document.querySelectorAll('#kxko-chat-messages [data-since]').forEach((el) => {
+      el.textContent = duration(Date.now() - Number(el.dataset.since));
+    });
+  }
+
+  const clock = (since) => '<span data-since="' + since + '">' + duration(Date.now() - since) + '</span>';
+
+  /* The oldest user message that Kxko has not replied to yet. */
+  function waitingMessage(rows) {
+    let waiting = null;
+    for (const row of rows) {
+      if (row.sender !== 'user') waiting = null;
+      else if (!waiting) waiting = row;
+    }
+    return waiting;
+  }
+
+  /* Live progress card. Activities are reported by the host after each step finishes. */
+  async function renderLive(waiting) {
+    if (!waiting) return '';
+    const started = Date.parse(waiting.created_at);
+    if (!started || Date.now() - started > LIVE_MAX_AGE_MS) return '';
+    let steps = [];
+    let approval = null;
+    let failed = false;
+    try {
+      const [activities, permissions] = await Promise.all([
+        api().call('/rest/v1/kxko_activities?select=summary,outcome,occurred_at&kind=neq.powershell_console' +
+          '&occurred_at=gte.' + encodeURIComponent(waiting.created_at) + '&order=occurred_at.desc&limit=30'),
+        api().call('/rest/v1/kxko_permission_requests?select=summary&status=eq.pending' +
+          '&expires_at=gt.' + encodeURIComponent(new Date().toISOString()) + '&limit=1'),
+      ]);
+      steps = activities || [];
+      approval = permissions?.[0] || null;
+    } catch (_) { failed = true; }
+
+    const last = steps[0];
+    let title = 'Waiting for Kxko to pick up your message';
+    if (approval) title = 'Waiting for your approval';
+    else if (last) title = 'Kxko is working';
+    else if (waiting.status === 'read') title = 'Kxko is thinking';
+
+    let detail = '';
+    if (approval) detail = esc(approval.summary) + ' (approve it in the Admin tab)';
+    else if (failed) detail = 'Progress details are unavailable right now.';
+    else if (last) {
+      detail = 'Last step: ' + esc(String(last.summary || '').slice(0, 140)) +
+        ' · ' + clock(Date.parse(last.occurred_at)) + ' ago';
+    }
+
+    const list = steps.slice().reverse().map((step) =>
+      '<li>' + (step.outcome === 'failed' ? '✗ ' : '✓ ') +
+      esc(String(step.summary || '').slice(0, 140)) + '</li>').join('');
+
+    return '<article class="kxko-chat-message from-kxko" role="status">' +
+      '<div class="kxko-chat-message-meta"><strong>' + title + '</strong>' +
+      '<span class="muted small">⏱ ' + clock(started) + '</span></div>' +
+      (detail ? '<p class="small" style="overflow-wrap:anywhere">' + detail + '</p>' : '') +
+      (list
+        ? '<details data-kxko-steps' + (state.stepsOpen ? ' open' : '') + '><summary class="small">' +
+          (steps.length >= 30 ? 'Latest 30 steps' : steps.length + (steps.length === 1 ? ' step' : ' steps')) +
+          '</summary><ol class="small" style="overflow-wrap:anywhere">' + list + '</ol></details>'
+        : '') +
+      '</article>';
+  }
 
   function setStatus(message, ok) {
     const el = $('#kxko-chat-status');
@@ -82,7 +159,8 @@
     }
     return '<article class="kxko-chat-message ' + (isUser ? 'from-user' : 'from-kxko') + '">' +
       '<div class="kxko-chat-message-meta"><strong>' + (isUser ? 'You' : 'Kxko') +
-      '</strong><time class="muted small">' + esc(fmt(row.created_at)) + '</time></div>' +
+      '</strong><time class="muted small">' + esc(fmt(row.created_at)) +
+      (row.took ? ' · took ' + duration(row.took) : '') + '</time></div>' +
       (row.body ? '<p>' + esc(row.body) + '</p>' : '') +
       (images.length ? '<div class="kxko-chat-images">' + images.join('') + '</div>' : '') +
       '</article>';
@@ -96,15 +174,27 @@
     try {
       await api().ensureFresh();
       const rows = await api().call(
-        '/rest/v1/kxko_messages?select=id,conversation_id,sender,message_type,body,attachments,created_at&order=created_at.desc&limit=100'
+        '/rest/v1/kxko_messages?select=id,conversation_id,sender,message_type,body,attachments,status,created_at&order=created_at.desc&limit=100'
       );
       state.conversationId = rows.length ? rows[0].conversation_id : state.conversationId;
       rows.reverse();
+      let asked = 0;
+      for (const row of rows) {
+        if (row.sender === 'user') asked = asked || Date.parse(row.created_at);
+        else {
+          if (asked) row.took = Date.parse(row.created_at) - asked;
+          asked = 0;
+        }
+      }
       const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 100;
       const html = await Promise.all(rows.map(renderMessage));
+      const live = await renderLive(waitingMessage(rows));
       feed.innerHTML = html.length
-        ? html.join('')
+        ? html.join('') + live
         : '<div class="kxko-chat-empty"><strong>Start a conversation with Kxko.</strong><p>Ask a question, attach a worksheet, or choose one of the learning shortcuts above.</p></div>';
+      const steps = feed.querySelector('[data-kxko-steps]');
+      if (steps) steps.addEventListener('toggle', () => { state.stepsOpen = steps.open; });
+      else state.stepsOpen = false;
       if (nearBottom) feed.scrollTop = feed.scrollHeight;
       feed.dataset.loaded = '1';
     } catch (error) {
@@ -287,6 +377,7 @@
   state.timer = setInterval(() => {
     if (!document.hidden && viewActive()) refresh();
   }, POLL_MS);
+  setInterval(tick, 1000);
 
   window.KB_KXKO_CHAT = { refresh };
 })();
